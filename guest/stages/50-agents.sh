@@ -86,6 +86,7 @@ PI_WORKSPACE
 "$HOME/.local/bin/uv" tool install invoke --with tomlkit
 "$HOME/.local/bin/uv" tool install "plonecli>=7.0.0b14"
 pi install npm:pi-subagents
+pi install npm:remote-pi
 pi install npm:pi-impeccable
 pi install npm:sideshow
 pi install npm:@narumitw/pi-firecrawl

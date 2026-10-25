@@ -82,6 +82,25 @@ configure_pi_package_manager() {
 }
 configure_pi_package_manager "$HOME_DEV/.pi/agent/settings.json"
 
+# Seeding preserves old settings, so register the new image package separately.
+# Keep explicit versions and filters; boot never installs from the network.
+configure_pi_remote() {
+    local pi_settings="$1"
+    local package_dir="$2"
+    local pi_tmp
+    [ -f "$package_dir/package.json" ] || return 0
+    pi_tmp="$(mktemp)"
+    jq 'if any(.packages[]?;
+            (if type == "string" then . else .source end)
+            | test("^npm:remote-pi(@|$)"))
+        then . else .packages = ((.packages // []) + ["npm:remote-pi"]) end' \
+        "$pi_settings" > "$pi_tmp"
+    install -m 0600 -o dev -g dev "$pi_tmp" "$pi_settings"
+    rm -f "$pi_tmp"
+}
+configure_pi_remote "$HOME_DEV/.pi/agent/settings.json" \
+    "$HOME_DEV/.pi/agent/npm/node_modules/remote-pi"
+
 # The sideshow package bundles a skill named `sideshow`, the same name as the
 # skill the host mounts into ~/.agents/skills. pi loads one and reports the other
 # as skipped, so load only the extension from the package: `pi install` records

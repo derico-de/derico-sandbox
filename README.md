@@ -422,6 +422,13 @@ Set `"agent_credentials": false` for a project that must not see the shared
 agent volume; its agent state then stays VM-local while the same YOLO permission
 settings are applied.
 
+Pi includes `remote-pi` for mobile remote control and agent messaging. Run
+`/remote-pi` inside Pi to configure it; host pairing credentials are not copied.
+New images seed the package and register it in existing shared Pi settings at
+boot without replacing custom versions or resource filters. For existing VMs,
+run `pi install npm:remote-pi` inside a sandbox, then `/reload` in running Pi
+sessions. Shared-state sandboxes need the install only once.
+
 ## Host agent skills
 
 User-level skills found on the host in `~/.agents/skills` (the cross-agent
@@ -486,7 +493,7 @@ The build installs:
 - ruff, pytest, tox/tox-uv, Invoke, and plonecli 7.0.0b14 or newer
 - OpenLDAP and SASL development headers for building `python-ldap`
 - Cairo, Pango, and image libraries for WeasyPrint-based PDF exports
-- Claude Code, pi (plus subagents/Impeccable/sideshow/Firecrawl/codex-status), and
+- Claude Code, pi (plus subagents/remote-pi/Impeccable/sideshow/Firecrawl/codex-status), and
   Mistral Vibe
 - Google Chrome and the Chrome DevTools MCP server (see below; amd64 only)
 - Playwright with its Chromium build, plus the Playwright MCP server

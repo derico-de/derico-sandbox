@@ -247,6 +247,50 @@ def test_pi_uses_pnpm_without_discarding_existing_settings(tmp_path: Path) -> No
     assert written["theme"] == "dark"
 
 
+@needs_jq
+@pytest.mark.parametrize(
+    "packages",
+    [
+        [],
+        ["npm:pi-subagents"],
+        ["npm:pi-remote-control", "npm:remote-pi-extra"],
+        ["npm:remote-pi"],
+        ["npm:remote-pi@0.7.0"],
+        [{"source": "npm:remote-pi", "extensions": []}],
+        [{"source": "npm:remote-pi@0.7.0", "extensions": []}],
+    ],
+)
+@pytest.mark.parametrize("installed", [True, False])
+def test_remote_pi_is_registered_only_when_seeded_without_replacing_custom_settings(
+    tmp_path: Path, packages: list, installed: bool
+) -> None:
+    settings = tmp_path / "settings.json"
+    existing = {"theme": "dark", "packages": packages} if packages else {"theme": "dark"}
+    settings.write_text(json.dumps(existing))
+    package_dir = tmp_path / "node_modules" / "remote-pi"
+    if installed:
+        package_dir.mkdir(parents=True)
+        (package_dir / "package.json").write_text('{"name":"remote-pi"}\n')
+    script = tmp_path / "configure-remote-pi.sh"
+    script.write_text(
+        "set -eu\n"
+        'install() { while [ $# -gt 2 ]; do shift; done; cp "$1" "$2"; }\n'
+        f"{agent_init_function('configure_pi_remote')}"
+        f'configure_pi_remote "{settings}" "{package_dir}"\n'
+    )
+
+    for _ in range(2):
+        subprocess.run(["bash", str(script)], check=True, capture_output=True, text=True)
+
+    expected = dict(existing)
+    if installed and not any(
+        (item if isinstance(item, str) else item["source"]).split("@", 1)[0] == "npm:remote-pi"
+        for item in packages
+    ):
+        expected["packages"] = [*packages, "npm:remote-pi"]
+    assert json.loads(settings.read_text()) == expected
+
+
 def run_configure_pi_package_filters(tmp_path: Path, settings: Path) -> None:
     script = tmp_path / "configure-pi-filters.sh"
     script.write_text(

@@ -41,6 +41,10 @@ def test_non_root_provisioning_starts_from_the_developer_home() -> None:
     assert body.index('cd "$HOME"') < body.index("pi install npm:pi-subagents")
 
 
+def test_remote_pi_is_installed_in_the_image() -> None:
+    assert "pi install npm:remote-pi\n" in non_root_provisioning_body()
+
+
 def test_non_root_provisioning_seeds_valid_pi_settings_without_breaking_shell_quote() -> None:
     body = non_root_provisioning_body()
 
