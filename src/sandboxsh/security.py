@@ -26,6 +26,8 @@ DEFAULT_ENDPOINTS: tuple[FirewallEntry, ...] = (
     FirewallEntry("chatgpt.com", (443,)),
     FirewallEntry("api.mistral.ai", (443,)),
     FirewallEntry("api.firecrawl.dev", (443,)),
+    FirewallEntry("mcp.firecrawl.dev", (443,)),
+    FirewallEntry("www.firecrawl.dev", (443,)),  # MCP OAuth discovery and token exchange.
     FirewallEntry("github.com", (22, 443)),
     FirewallEntry("api.github.com", (443,)),
     FirewallEntry("codeload.github.com", (443,)),

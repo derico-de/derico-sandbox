@@ -21,8 +21,43 @@ def test_agent_installers_are_builtin_endpoints(host: str) -> None:
     assert FirewallEntry(host, (443,)) in security.DEFAULT_ENDPOINTS
 
 
-def test_firecrawl_api_is_a_builtin_endpoint() -> None:
-    assert FirewallEntry("api.firecrawl.dev", (443,)) in security.DEFAULT_ENDPOINTS
+@pytest.mark.parametrize(
+    "host", ["api.firecrawl.dev", "mcp.firecrawl.dev", "www.firecrawl.dev"]
+)
+def test_firecrawl_endpoints_are_builtin(host: str) -> None:
+    assert FirewallEntry(host, (443,)) in security.DEFAULT_ENDPOINTS
+
+
+def test_firecrawl_oauth_is_allowed_without_project_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = project_config(tmp_path)
+    endpoints = {
+        "api.firecrawl.dev": ("35.245.250.27",),
+        "mcp.firecrawl.dev": ("35.245.250.27",),
+        "www.firecrawl.dev": ("76.76.21.22", "66.33.60.129"),
+    }
+
+    def resolve(host: str) -> tuple[str, ...]:
+        if host not in endpoints:
+            raise SandboxshError(f"cannot resolve allowlisted host {host}")
+        return endpoints[host]
+
+    monkeypatch.setattr(security, "resolve_host", resolve)
+
+    policy = security.build_acl_policy(config)
+
+    assert policy.resolutions == endpoints
+    assert policy.document["egress"] == [
+        {
+            "action": "allow",
+            "state": "enabled",
+            "description": "sandboxsh resolved allowlist",
+            "destination": "35.245.250.27,66.33.60.129,76.76.21.22",
+            "protocol": "tcp",
+            "destination_port": "443",
+        }
+    ]
 
 
 def test_playwright_download_mirrors_are_builtin_endpoints() -> None:

@@ -54,6 +54,26 @@ recreate or an explicit installation of the hook and prompt. Reload any running
 Pi session afterward; already-running sessions cannot discover new extensions
 until reload.
 
+## GPT auto-compaction
+
+The hook provides `/gpt-compaction`. On the host, install the hook, run `/reload`,
+then `/gpt-compaction` and `/reload` again. Sandbox agent initialization runs this
+configuration command offline at boot for both shared and project-local state.
+
+It enables Pi's global auto-compaction switch and writes native
+`compaction.modelOverrides` for GPT models in Pi's registry, including custom
+`models.json` entries. Each model gets
+`reserveTokens = max(16384, contextWindow - 160000)`, so Pi compacts above 160,000
+estimated context tokens. Small-context models compact earlier, retaining at
+least Pi's default reserve. This does not reduce the model's advertised context
+window or replace Pi's summarizer. Non-GPT overrides, ordinary token budgets,
+recent-token retention, and unrelated settings are preserved.
+
+Run the command again after adding models or changing their context sizes.
+Project-level model overrides still take precedence. Pi's enable switch is
+not model-specific: enabling it also enables automatic compaction for non-GPT
+models, using their unchanged thresholds.
+
 ## Sources and refresh policy
 
 Adapted from OpenAI's public Codex repository at commit

@@ -20,7 +20,9 @@ def run_node(extension: Path, assertions: str) -> None:
             'import assert from "node:assert/strict";\n'
             f"import register from {json.dumps(extension.as_uri())};\n"
             "const handlers = new Map();\n"
-            "register({ on: (event, handler) => handlers.set(event, handler) });\n"
+            "const commands = new Map();\n"
+            "register({ on: (event, handler) => handlers.set(event, handler),\n"
+            "  registerCommand: (name, command) => commands.set(name, command) });\n"
             "const statuses = new Map([['personal', 'keep me']]);\n"
             "const ctx = { hasUI: true, model: undefined,\n"
             "  ui: { setStatus: (key, value) => statuses.set(key, value) } };\n"
@@ -32,6 +34,107 @@ def run_node(extension: Path, assertions: str) -> None:
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == "", "Extensions must not pollute JSON/RPC/print output"
+
+
+@pytest.mark.parametrize("existing", [{}, {"compaction": {"enabled": False}}])
+def test_gpt_compaction_uses_model_windows_and_preserves_other_settings(
+    tmp_path: Path, existing: dict
+) -> None:
+    settings = tmp_path / "settings.json"
+    existing.setdefault("compaction", {}).update(
+        {
+            "reserveTokens": 32_000,
+            "keepRecentTokens": 24_000,
+            "modelOverrides": {
+                "openai-codex/gpt-6.1-sol": {"keepRecentTokens": 30_000},
+                "anthropic/claude-opus-4-6": {"reserveTokens": 40_000},
+            },
+        }
+    )
+    existing["theme"] = "dark"
+    target = tmp_path / "managed-settings.json"
+    target.write_text(json.dumps(existing))
+    settings.symlink_to(target)
+    run_node(
+        GUEST / "gpt-system-indicator.js",
+        f"process.env.PI_CODING_AGENT_DIR = {json.dumps(str(tmp_path))};\n"
+        "ctx.hasUI = false;\n"
+        "ctx.modelRegistry = { getAll: () => [\n"
+        "  {provider: 'openai-codex', id: 'gpt-6.1-sol', contextWindow: 272000},\n"
+        "  {provider: 'openrouter', id: 'openai/gpt-5.6', contextWindow: 1000000},\n"
+        "  {provider: 'openai', id: 'gpt-4o', contextWindow: 128000},\n"
+        "  {provider: 'azure', id: 'deployment', name: 'GPT-5.6', contextWindow: 400000},\n"
+        "  {provider: 'anthropic', id: 'claude-opus-4-6', contextWindow: 200000},\n"
+        "  {provider: 'custom', id: 'gpt-unknown'},\n"
+        "  {provider: 'custom', id: 'gpt-invalid', contextWindow: -1},\n"
+        "] };\n"
+        "await commands.get('gpt-compaction').handler('', ctx);\n"
+        "await commands.get('gpt-compaction').handler('', ctx);",
+    )
+    written = json.loads(settings.read_text())
+    assert settings.is_symlink()
+    assert written["theme"] == "dark"
+    assert written["compaction"] == {
+        "enabled": True,
+        "reserveTokens": 32_000,
+        "keepRecentTokens": 24_000,
+        "modelOverrides": {
+            "openai-codex/gpt-6.1-sol": {"reserveTokens": 112_000, "keepRecentTokens": 30_000},
+            "openrouter/openai/gpt-5.6": {"reserveTokens": 840_000},
+            "openai/gpt-4o": {"reserveTokens": 16_384},
+            "azure/deployment": {"reserveTokens": 240_000},
+            "anthropic/claude-opus-4-6": {"reserveTokens": 40_000},
+        },
+    }
+
+
+def test_gpt_compaction_does_not_overwrite_invalid_json(tmp_path: Path) -> None:
+    settings = tmp_path / "settings.json"
+    settings.write_text("{broken")
+    run_node(
+        GUEST / "gpt-system-indicator.js",
+        f"process.env.PI_CODING_AGENT_DIR = {json.dumps(str(tmp_path))};\n"
+        "await assert.rejects(commands.get('gpt-compaction').handler('', ctx), SyntaxError);",
+    )
+    assert settings.read_text() == "{broken"
+
+
+@pytest.mark.skipif(shutil.which("pi") is None, reason="Pi CLI is required")
+def test_pi_cli_can_configure_gpt_compaction_offline_without_credentials(tmp_path: Path) -> None:
+    (tmp_path / "models.json").write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "test": {
+                        "baseUrl": "https://example.invalid/v1",
+                        "api": "openai-completions",
+                        "models": [{"id": "gpt-test", "contextWindow": 272_000}],
+                    }
+                }
+            }
+        )
+    )
+    result = subprocess.run(
+        [
+            "pi", "--offline", "--no-session", "--no-approve",
+            "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes",
+            "--no-context-files", "--no-mcp",
+            "--extension", str(GUEST / "gpt-system-indicator.js"),
+            "--print", "/gpt-compaction",
+        ],
+        env={**os.environ, "PI_CODING_AGENT_DIR": str(tmp_path), "PI_TELEMETRY": "0"},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    settings = json.loads((tmp_path / "settings.json").read_text())
+    assert settings["compaction"]["enabled"] is True
+    assert settings["compaction"]["modelOverrides"]["test/gpt-test"]["reserveTokens"] == 112_000
+    source = (GUEST / "agent-init.sh").read_text()
+    assert "configure_pi_gpt_compaction\n" in source
+    assert '--extension "$HOME_DEV/.pi/agent/extensions/gpt-system-indicator.ts"' in source
 
 
 @pytest.mark.parametrize(

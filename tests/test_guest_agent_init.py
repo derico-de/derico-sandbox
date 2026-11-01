@@ -79,6 +79,43 @@ def test_an_unrelated_link_survives_a_missing_host_file(tmp_path: Path) -> None:
     assert target.read_text() == "# other\n"
 
 
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq is required in the guest")
+@pytest.mark.parametrize(
+    "existing",
+    [
+        {},
+        {"autoCompactEnabled": False, "autoCompactWindow": 1_000_000},
+        {"autoCompactEnabled": True, "autoCompactWindow": 160_000},
+        {"env": {"CUSTOM": "kept"}, "statusLine": {"type": "command", "command": "custom"}},
+    ],
+)
+def test_claude_auto_compaction_is_enabled_at_160k_without_losing_settings(
+    existing: dict,
+) -> None:
+    source = (Path(__file__).parents[1] / "guest" / "agent-init.sh").read_text()
+    marker = "printf '%s' \"$existing\" | jq --arg statusline \"$statusline\" '\n"
+    settings_filter = source.split(marker, 1)[1].split("' > \"$tmp\"", 1)[0]
+
+    for _ in range(2):
+        result = subprocess.run(
+            ["jq", "--arg", "statusline", "/agent-creds/claude/statusline.sh", settings_filter],
+            input=json.dumps(existing),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        written = json.loads(result.stdout)
+        assert written["autoCompactEnabled"] is True
+        assert written["autoCompactWindow"] == 160_000
+        assert written.get("env") == existing.get("env")
+        assert written["statusLine"] == existing.get(
+            "statusLine", {"type": "command", "command": "/agent-creds/claude/statusline.sh"}
+        )
+        assert written["permissions"]["defaultMode"] == "bypassPermissions"
+        assert written["sandbox"] == {"enabled": False, "failIfUnavailable": False}
+        existing = written
+
+
 def agent_init_function(name: str) -> str:
     agent_init = (Path(__file__).parents[1] / "guest" / "agent-init.sh").read_text()
     start = agent_init.index(f"{name}() {{")

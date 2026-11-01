@@ -64,6 +64,75 @@ else
     mode=project-local
 fi
 
+# Explicit models also work when the experimental remote catalog is unavailable.
+# Keep user entries, the selected default, and credentials untouched.
+configure_vibe_models() {
+    runuser -u dev -- "$HOME_DEV/.local/share/uv/tools/mistral-vibe/bin/python" - "$1" <<'VIBE_MODELS'
+import json
+import os
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+path = Path(sys.argv[1]).resolve()
+text = path.read_text() if path.exists() else ""
+try:
+    config = tomllib.loads(text)
+except tomllib.TOMLDecodeError:
+    print("sandboxsh: invalid Vibe config; model setup skipped", file=sys.stderr)
+    sys.exit(0)
+models = config.get("models", [])
+if isinstance(models, dict):
+    aliases = set(models)
+else:
+    aliases = {model.get("alias", model.get("name")) for model in models}
+additions = []
+entries = []
+for name, label, images in (
+    ("zai-glm-5-3", "Z.ai GLM 5.3", False),
+    ("mistral-large-4", "Mistral Large 4", True),
+):
+    if name in aliases:
+        continue
+    heading = f"[models.{json.dumps(name)}]" if isinstance(models, dict) else "[[models]]"
+    entry = {
+        "name": name,
+        "alias": name,
+        "provider": "mistral",
+        "display_name": label,
+        "supports_images": images,
+        "max_context_length": 1_048_576,
+        "thinking": "high",
+        "thinking_levels": ["low", "high", "max"],
+    }
+    entries.append(entry)
+    additions.append(heading + "\n" + "\n".join(
+        f"{key} = {json.dumps(value)}" for key, value in entry.items()
+    ))
+if additions:
+    updated = text + "\n\n" + "\n\n".join(additions) + "\n"
+    try:
+        tomllib.loads(updated)
+    except tomllib.TOMLDecodeError:
+        # Inline tables and explicit arrays cannot be extended with TOML headers.
+        # Vibe bundles its own TOML writer for these less common representations.
+        import tomli_w
+
+        if isinstance(models, dict):
+            models.update({entry["alias"]: entry for entry in entries})
+        else:
+            models.extend(entries)
+        config["models"] = models
+        updated = tomli_w.dumps(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as target:
+        target.write(updated)
+    os.replace(target.name, path)
+VIBE_MODELS
+}
+configure_vibe_models "$HOME_DEV/.vibe/config.toml"
+
 # Pi's package source syntax remains npm:<name>, but npmCommand selects pnpm for
 # registry lookups and installs. Enforce it at boot so an existing shared
 # configuration also picks up the image's package-manager policy.
@@ -186,6 +255,18 @@ configure_pi_gpt_system() {
 }
 configure_pi_gpt_system "$HOME_DEV/.pi/agent/extensions" /opt/sandboxsh/pi
 
+# Use Pi's own registry, including models.json, to resolve exact model keys and
+# context sizes. This command only writes settings; it never makes a model call.
+configure_pi_gpt_compaction() {
+    runuser -u dev -- env PI_CODING_AGENT_DIR="$HOME_DEV/.pi/agent" \
+        "$HOME_DEV/.local/bin/pi" --offline --no-session --no-approve \
+        --no-extensions --no-skills --no-prompt-templates --no-themes \
+        --no-context-files --no-mcp \
+        --extension "$HOME_DEV/.pi/agent/extensions/gpt-system-indicator.ts" \
+        --print /gpt-compaction
+}
+configure_pi_gpt_compaction
+
 # The status line lives next to settings.json: in shared mode both are on the
 # shared volume, so every sandbox sees the same script at the same path.
 statusline="$(dirname "$settings")/statusline.sh"
@@ -226,6 +307,8 @@ fi
 printf '%s' "$existing" | jq --arg statusline "$statusline" '
     .sandbox={"enabled":false,"failIfUnavailable":false}
     | .permissions.defaultMode="bypassPermissions"
+    | .autoCompactEnabled=true
+    | .autoCompactWindow=160000
     | .statusLine //= {"type":"command","command":$statusline}' > "$tmp"
 install -m 0600 -o dev -g dev "$tmp" "$settings"
 rm -f "$tmp"

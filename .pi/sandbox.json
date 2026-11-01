@@ -1,0 +1,16 @@
+{
+  "network": {
+    "allowedDomains": [
+      "linuxcontainers.org",
+      "raw.githubusercontent.com",
+      "api.firecrawl.dev"
+    ]
+  },
+  "filesystem": {
+    "allowRead": [
+      "/home/maik/dotfiles/agent-config/.pi/agent/skills/gpt-system/SKILL.md",
+      "/home/maik/dotfiles/agent-config/.pi/agent/extensions/gpt-system-indicator.ts",
+      "/home/maik/dotfiles/agent-config/.pi/agent/skills/gpt-system/prompt.md"
+    ]
+  }
+}

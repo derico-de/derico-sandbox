@@ -133,6 +133,29 @@ pi
 vibe
 ```
 
+### Vibe models and updates
+
+The image installs Mistral Vibe 3.0.4 or newer. In Vibe, use `/model` to
+select **Z.ai GLM 5.3** (`zai-glm-5-3`) or **Mistral Large 4**
+(`mistral-large-4`). Both use Mistral's API and your `MISTRAL_API_KEY`;
+no separate Z.ai account or firewall endpoint is needed. Run `vibe --setup`
+inside a box to sign in. Availability and billing depend on your Mistral account.
+
+Model entries are added at boot in both shared and project-local state, without
+changing your selected default or overwriting custom entries. Project-local
+`.vibe/config.toml` settings and model restrictions can override these defaults.
+Both models offer `low`, `high`, and `max` thinking levels (default `high`).
+
+Update Vibe in an existing running box without recreating it:
+
+```bash
+sandboxsh exec -- bash -lc 'uv tool upgrade mistral-vibe && vibe --version'
+```
+
+Restart Vibe after updating. Its installation is VM-local even when credentials
+are shared. For future boxes, rebuild the golden image with
+`sandboxsh image build`; rebuilding does not update existing VM disks.
+
 ### Herdr agent status
 
 A VM hides its guest process tree from the host: Herdr sees the host-side
@@ -502,6 +525,9 @@ The build installs:
 - the `unslop` and `bro` writing skills from pstack, linked into every
   agent's skill directory (see *Skills in the image*)
 - a default git pre-push hook that requires `SANDBOXSH_ALLOW_PUSH=1`
+- Claude Code auto-compaction enabled with a 160,000-token window
+  (`autoCompactEnabled: true`, `autoCompactWindow: 160000`), applied at boot in
+  both shared and project-local agent state
 - a default Claude Code status line (model, directory, branch, context-window
   usage, and five-hour/weekly plan-limit percentages), installed next to
   settings.json at boot; plan limits appear for Claude.ai subscribers after the
@@ -510,6 +536,9 @@ The build installs:
   `ctx 12,345/272,000 tokens`, alongside the default footer; `?` means usage is
   unknown after compaction until the next response. Installed at boot in both
   shared and project-local agent state.
+- Pi auto-compaction enabled with per-GPT-model thresholds of 160,000 tokens
+  (smaller contexts compact earlier); non-GPT token budgets are unchanged.
+  Applied at boot; see [host setup and refresh](docs/gpt-system-prompt.md#gpt-auto-compaction).
 - a Codex-derived GPT system profile for Pi, automatically appended for GPT
   models in both shared and project-local state. Other model families are
   unchanged; see [host installation and prompt sources](docs/gpt-system-prompt.md).

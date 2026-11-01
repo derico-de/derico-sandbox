@@ -79,7 +79,8 @@ mkdir -p "$HOME/.pi/agent/npm"
 cat > "$HOME/.pi/agent/npm/pnpm-workspace.yaml" <<PI_WORKSPACE
 dangerouslyAllowAllBuilds: true
 PI_WORKSPACE
-"$HOME/.local/bin/uv" tool install --python 3.12 mistral-vibe
+"$HOME/.local/bin/uv" tool install --upgrade --python 3.12 "mistral-vibe>=3.0.4"
+vibe --version
 "$HOME/.local/bin/uv" tool install ruff
 "$HOME/.local/bin/uv" tool install pytest
 "$HOME/.local/bin/uv" tool install tox --with tox-uv
