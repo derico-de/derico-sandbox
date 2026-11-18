@@ -86,10 +86,12 @@ def test_an_unrelated_link_survives_a_missing_host_file(tmp_path: Path) -> None:
         {},
         {"autoCompactEnabled": False, "autoCompactWindow": 1_000_000},
         {"autoCompactEnabled": True, "autoCompactWindow": 160_000},
+        {"autoCompactEnabled": True, "autoCompactWindow": 260_000},
+        {"model": "claude-fable-5-1[1m]", "autoCompactWindow": 260_000},
         {"env": {"CUSTOM": "kept"}, "statusLine": {"type": "command", "command": "custom"}},
     ],
 )
-def test_claude_auto_compaction_is_enabled_at_160k_without_losing_settings(
+def test_claude_compaction_uses_defaults_without_losing_settings(
     existing: dict,
 ) -> None:
     source = (Path(__file__).parents[1] / "guest" / "agent-init.sh").read_text()
@@ -105,8 +107,9 @@ def test_claude_auto_compaction_is_enabled_at_160k_without_losing_settings(
             check=True,
         )
         written = json.loads(result.stdout)
-        assert written["autoCompactEnabled"] is True
-        assert written["autoCompactWindow"] == 160_000
+        assert "autoCompactEnabled" not in written
+        assert "autoCompactWindow" not in written
+        assert written.get("model") == existing.get("model")
         assert written.get("env") == existing.get("env")
         assert written["statusLine"] == existing.get(
             "statusLine", {"type": "command", "command": "/agent-creds/claude/statusline.sh"}
@@ -285,47 +288,52 @@ def test_pi_uses_pnpm_without_discarding_existing_settings(tmp_path: Path) -> No
 
 
 @needs_jq
-@pytest.mark.parametrize(
-    "packages",
-    [
-        [],
-        ["npm:pi-subagents"],
-        ["npm:pi-remote-control", "npm:remote-pi-extra"],
-        ["npm:remote-pi"],
-        ["npm:remote-pi@0.7.0"],
-        [{"source": "npm:remote-pi", "extensions": []}],
-        [{"source": "npm:remote-pi@0.7.0", "extensions": []}],
-    ],
-)
+@pytest.mark.parametrize("package", ["remote-pi", "@janvitos/pi-better-prompt"])
+@pytest.mark.parametrize("declaration", ["missing", "unrelated", "plain", "pinned", "filtered"])
 @pytest.mark.parametrize("installed", [True, False])
-def test_remote_pi_is_registered_only_when_seeded_without_replacing_custom_settings(
-    tmp_path: Path, packages: list, installed: bool
+def test_pi_package_is_registered_only_when_seeded_without_replacing_custom_settings(
+    tmp_path: Path, package: str, declaration: str, installed: bool
 ) -> None:
+    source = f"npm:{package}"
+    packages = {
+        "missing": [],
+        "unrelated": ["npm:pi-subagents", f"{source}-extra"],
+        "plain": [source],
+        "pinned": [f"{source}@0.7.0"],
+        "filtered": [{"source": f"{source}@0.7.0", "extensions": []}],
+    }[declaration]
     settings = tmp_path / "settings.json"
     existing = {"theme": "dark", "packages": packages} if packages else {"theme": "dark"}
     settings.write_text(json.dumps(existing))
-    package_dir = tmp_path / "node_modules" / "remote-pi"
+    package_dir = tmp_path / "node_modules" / package
     if installed:
         package_dir.mkdir(parents=True)
-        (package_dir / "package.json").write_text('{"name":"remote-pi"}\n')
-    script = tmp_path / "configure-remote-pi.sh"
+        (package_dir / "package.json").write_text(json.dumps({"name": package}))
+    script = tmp_path / "configure-pi-package.sh"
     script.write_text(
         "set -eu\n"
         'install() { while [ $# -gt 2 ]; do shift; done; cp "$1" "$2"; }\n'
-        f"{agent_init_function('configure_pi_remote')}"
-        f'configure_pi_remote "{settings}" "{package_dir}"\n'
+        f"{agent_init_function('configure_pi_seeded_package')}"
+        f'configure_pi_seeded_package "{settings}" "{package_dir}" "{source}"\n'
     )
 
     for _ in range(2):
         subprocess.run(["bash", str(script)], check=True, capture_output=True, text=True)
 
     expected = dict(existing)
-    if installed and not any(
-        (item if isinstance(item, str) else item["source"]).split("@", 1)[0] == "npm:remote-pi"
-        for item in packages
-    ):
-        expected["packages"] = [*packages, "npm:remote-pi"]
+    if installed and declaration in {"missing", "unrelated"}:
+        expected["packages"] = [*packages, source]
     assert json.loads(settings.read_text()) == expected
+
+
+@pytest.mark.parametrize("package", ["remote-pi", "@janvitos/pi-better-prompt"])
+def test_seeded_pi_packages_are_registered_at_boot(package: str) -> None:
+    source = (Path(__file__).parents[1] / "guest" / "agent-init.sh").read_text()
+
+    assert (
+        'configure_pi_seeded_package "$HOME_DEV/.pi/agent/settings.json" \\\n'
+        f'    "$HOME_DEV/.pi/agent/npm/node_modules/{package}" "npm:{package}"'
+    ) in source
 
 
 def run_configure_pi_package_filters(tmp_path: Path, settings: Path) -> None:
@@ -351,7 +359,7 @@ def test_the_sideshow_package_loads_without_its_bundled_skill(tmp_path: Path) ->
     written = json.loads(settings.read_text())
     assert written["packages"] == [
         "npm:pi-subagents",
-        {"source": "npm:sideshow", "skills": []},
+        {"source": "npm:sideshow", "skills": ["skills/**", "!skills/sideshow/**"]},
     ]
     assert written["theme"] == "dark"
 
@@ -368,6 +376,29 @@ def test_an_already_filtered_sideshow_package_is_left_alone(tmp_path: Path) -> N
 
 
 @needs_jq
+@pytest.mark.parametrize("source", ["npm:sideshow@0.14.0", "npm:sideshow@latest"])
+@pytest.mark.parametrize("filtered", [False, True])
+def test_versioned_sideshow_keeps_extensions_and_noncolliding_skills(
+    tmp_path: Path, source: str, filtered: bool
+) -> None:
+    settings = tmp_path / "settings.json"
+    declaration = (
+        {"source": source, "extensions": ["extensions/*"], "skills": ["skills/**"]}
+        if filtered else source
+    )
+    settings.write_text(json.dumps({"packages": [declaration]}))
+
+    for _ in range(2):
+        run_configure_pi_package_filters(tmp_path, settings)
+
+    package = json.loads(settings.read_text())["packages"][0]
+    assert package["source"] == source
+    assert package["skills"] == ["skills/**", "!skills/sideshow/**"]
+    if filtered:
+        assert package["extensions"] == ["extensions/*"]
+
+
+@needs_jq
 def test_settings_without_packages_survive_the_filter_pass(tmp_path: Path) -> None:
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps({"npmCommand": ["pnpm"]}))
@@ -375,6 +406,83 @@ def test_settings_without_packages_survive_the_filter_pass(tmp_path: Path) -> No
     run_configure_pi_package_filters(tmp_path, settings)
 
     assert json.loads(settings.read_text()) == {"npmCommand": ["pnpm"]}
+
+
+@needs_jq
+@pytest.mark.parametrize("package", ["remote-pi", "pi-codex-status"])
+@pytest.mark.parametrize("linked", [False, True])
+def test_pi_host_dependencies_become_wildcard_peers(
+    tmp_path: Path, package: str, linked: bool
+) -> None:
+    modules = tmp_path / "node_modules"
+    actual = modules / ".pnpm" / package / "node_modules" / package if linked else modules / package
+    actual.mkdir(parents=True)
+    if linked:
+        (modules / package).symlink_to(actual, target_is_directory=True)
+    manifest = actual / "package.json"
+    dependencies = {
+        "remote-pi": ["@earendil-works/pi-coding-agent", "@earendil-works/pi-tui", "typebox"],
+        "pi-codex-status": ["@mariozechner/pi-tui"],
+    }[package]
+    manifest.write_text(json.dumps({
+        "name": package,
+        "dependencies": {**dict.fromkeys(dependencies, "^0.79.0"), "ws": "^8"},
+        "peerDependencies": {"custom-peer": "^1"},
+        "pi": {"extensions": ["dist/index.js"]},
+    }))
+    script = tmp_path / "configure-pi-peers.sh"
+    script.write_text(
+        "set -eu\n"
+        'install() { while [ $# -gt 2 ]; do shift; done; cp "$1" "$2"; }\n'
+        f"{agent_init_function('configure_pi_extension_peers')}"
+        f'configure_pi_extension_peers "{modules}"\n'
+    )
+
+    for _ in range(2):
+        subprocess.run(["bash", str(script)], check=True, capture_output=True, text=True)
+
+    written = json.loads(manifest.read_text())
+    assert written["dependencies"] == {"ws": "^8"}
+    assert written["peerDependencies"] == {"custom-peer": "^1", **dict.fromkeys(dependencies, "*")}
+    assert written["pi"] == {"extensions": ["dist/index.js"]}
+    if linked:
+        assert (modules / package).is_symlink()
+
+
+@pytest.mark.parametrize("local_directory", [False, True])
+def test_pi_legacy_impeccable_link_uses_the_cross_agent_copy(
+    tmp_path: Path, local_directory: bool
+) -> None:
+    home = tmp_path / "home"
+    canonical = home / ".agents" / "skills" / "impeccable"
+    canonical.mkdir(parents=True)
+    (canonical / "SKILL.md").write_text("current skill\n")
+    legacy = home / ".claude" / "skills" / "impeccable"
+    legacy.mkdir(parents=True)
+    (legacy / "SKILL.md").write_text("old skill\n")
+    link = home / ".pi" / "agent" / "skills" / "impeccable"
+    link.parent.mkdir(parents=True)
+    if local_directory:
+        link.mkdir()
+        (link / "SKILL.md").write_text("local skill\n")
+    else:
+        link.symlink_to(legacy)
+    script = tmp_path / "configure-pi-skills.sh"
+    script.write_text(
+        "set -eu\nchown() { :; }\n"
+        f"{agent_init_function('configure_pi_skill_links')}"
+        f'configure_pi_skill_links "{home}"\n'
+    )
+
+    for _ in range(2):
+        subprocess.run(["bash", str(script)], check=True, capture_output=True, text=True)
+
+    if local_directory:
+        assert not link.is_symlink()
+        assert (link / "SKILL.md").read_text() == "local skill\n"
+    else:
+        assert link.resolve() == canonical.resolve()
+    assert (legacy / "SKILL.md").read_text() == "old skill\n"
 
 
 def run_configure_pi_build_scripts(tmp_path: Path, workspace: Path) -> None:

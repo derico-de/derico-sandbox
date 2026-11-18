@@ -41,8 +41,16 @@ def test_non_root_provisioning_starts_from_the_developer_home() -> None:
     assert body.index('cd "$HOME"') < body.index("pi install npm:pi-subagents")
 
 
-def test_remote_pi_is_installed_in_the_image() -> None:
-    assert "pi install npm:remote-pi\n" in non_root_provisioning_body()
+@pytest.mark.parametrize("package", ["remote-pi", "@janvitos/pi-better-prompt"])
+def test_pi_package_is_installed_in_the_image(package: str) -> None:
+    assert f"pi install npm:{package}\n" in non_root_provisioning_body()
+
+
+def test_pi_history_is_no_longer_installed_or_registered() -> None:
+    guest = STAGES.parent
+
+    assert "@hfalconer/pi-history" not in AGENTS.read_text()
+    assert "@hfalconer/pi-history" not in (guest / "agent-init.sh").read_text()
 
 
 def test_non_root_provisioning_seeds_valid_pi_settings_without_breaking_shell_quote() -> None:
@@ -121,6 +129,14 @@ def test_stages_that_use_apt_leave_no_package_lists_behind() -> None:
         if "apt-get install" in text:
             assert "rm -rf /var/lib/apt/lists/*" in text, script.name
             assert "apt-get clean" in text, script.name
+
+
+def test_base_stage_syncs_guest_clock_from_internet_ntp() -> None:
+    base = (STAGES / "10-base.sh").read_text()
+
+    assert "systemd-timesyncd" in base
+    assert "systemctl enable systemd-timesyncd.service" in base
+    assert "NTP=pool.ntp.org debian.pool.ntp.org" in base
 
 
 def test_powerman_loopback_entry_survives_cloud_init_and_repeated_provisioning(

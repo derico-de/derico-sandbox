@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import ConfigError
+from .secrets import parse_secret_names
 
 CONFIG_NAME = ".sandboxsh.json"
 _NAME_RE = re.compile(r"[^a-zA-Z0-9.-]+")
@@ -135,6 +136,10 @@ class ProjectConfig:
     image: str = "sandboxsh/base"
     agent_credentials: bool = True
     tailscale: TailscaleSettings = field(default_factory=TailscaleSettings)
+    # Names only; values never appear here. Like mounts, secrets are mutable
+    # policy that syncs onto the existing VM, so they stay out of the
+    # immutable fingerprint.
+    secrets: tuple[str, ...] = ()
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
 
     @property
@@ -406,6 +411,7 @@ def load_config(path: Path | None = None) -> ProjectConfig:
             "agent_credentials",
             "image",
             "tailscale",
+            "secrets",
         },
         "configuration",
     )
@@ -463,6 +469,7 @@ def load_config(path: Path | None = None) -> ProjectConfig:
     agent_credentials = data.get("agent_credentials", True)
     if not isinstance(agent_credentials, bool):
         raise ConfigError("agent_credentials must be true or false")
+    secrets = parse_secret_names(data.get("secrets", []))
 
     return ProjectConfig(
         path=config_path,
@@ -476,5 +483,6 @@ def load_config(path: Path | None = None) -> ProjectConfig:
         image=image,
         agent_credentials=agent_credentials,
         tailscale=tailscale,
+        secrets=secrets,
         raw=data,
     )

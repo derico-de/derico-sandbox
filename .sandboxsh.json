@@ -4,7 +4,9 @@
   "dirs": [
     "."
   ],
-  "ports": [],
+  "ports": [
+    18899
+  ],
   "firewall": {
     "enabled": true,
     "allow": [

@@ -64,6 +64,12 @@ else
     mode=project-local
 fi
 
+# Shared agent packages/logins do not make Unix sockets or machine identities
+# shareable between separate VM kernels.
+if [ -x /usr/local/sbin/sandboxsh-remote-pi-init ]; then
+    /usr/local/sbin/sandboxsh-remote-pi-init
+fi
+
 # Explicit models also work when the experimental remote catalog is unavailable.
 # Keep user entries, the selected default, and credentials untouched.
 configure_vibe_models() {
@@ -151,44 +157,146 @@ configure_pi_package_manager() {
 }
 configure_pi_package_manager "$HOME_DEV/.pi/agent/settings.json"
 
+# Use Pi's native Mistral provider, including its tool-call and thinking support.
+# Keep the startup model and explicit user tuning; only fill missing defaults.
+configure_pi_mistral() {
+    local pi_settings
+    local pi_tmp
+    pi_settings="$(readlink -m -- "$1")"
+    [ -f "$pi_settings" ] || return 0
+    jq empty "$pi_settings" >/dev/null 2>&1 || return 0
+    pi_tmp="$(mktemp)"
+    jq --arg model 'mistral/mistral-large-4' '
+        .modelThinkingLevels[$model] //= "high"
+        | .compaction.modelOverrides[$model].reserveTokens //= 262144
+        | if (.enabledModels | type) == "array" and (.enabledModels | length) > 0
+            and (.enabledModels | index($model)) == null
+          then .enabledModels += [$model] else . end' "$pi_settings" > "$pi_tmp"
+    install -m 0600 -o dev -g dev "$pi_tmp" "$pi_settings"
+    rm -f "$pi_tmp"
+}
+configure_pi_mistral "$HOME_DEV/.pi/agent/settings.json"
+
+# Route the native provider to the EU API without replacing models or auth.
+configure_pi_mistral_endpoint() {
+    local pi_models
+    local pi_existing='{}'
+    local pi_tmp
+    pi_models="$(readlink -m -- "$1")"
+    if [ -f "$pi_models" ]; then
+        if ! jq -e 'type == "object"' "$pi_models" >/dev/null 2>&1; then
+            printf 'sandboxsh: invalid Pi models.json; EU endpoint setup skipped\n' >&2
+            return 0
+        fi
+        pi_existing="$(cat "$pi_models")"
+    fi
+    install -d -m 0700 -o dev -g dev "$(dirname "$pi_models")"
+    pi_tmp="$(mktemp)"
+    # Native Mistral appends v1/chat/completions; OpenAI-compatible configs do not.
+    printf '%s' "$pi_existing" | jq --arg root 'https://api.eu.mistral.ai' '
+        def endpoint($api):
+            $root + (if $api == "openai-completions" then "/v1" else "" end);
+        .providers.mistral.api as $api
+        | .providers.mistral.baseUrl = endpoint($api)
+        | if .providers.mistral.models then .providers.mistral.models |= map(
+            if has("baseUrl") then .baseUrl = endpoint(.api // $api) else . end)
+          else . end' > "$pi_tmp"
+    install -m 0600 -o dev -g dev "$pi_tmp" "$pi_models"
+    rm -f "$pi_tmp"
+}
+configure_pi_mistral_endpoint "$HOME_DEV/.pi/agent/models.json"
+
+# The EU Mistral endpoint is served from the same edge IPs as api.mistral.ai
+# (its certificate covers api.eu.mistral.ai), but guest-side DNS often returns
+# only AAAA for it, so the host's ACL snapshot and pin block can miss it and
+# Pi's EU baseUrl then stalls on a dropped connect. Alias it to the pinned
+# api.mistral.ai addresses. Best effort only: the NIC ACL is the enforcement
+# boundary, and once the host resolves the EU name the alias is skipped.
+pin_mistral_eu_alias() {
+    grep -q 'api\.eu\.mistral\.ai' /etc/hosts && return 0
+    local ips
+    ips="$(awk '$2 == "api.mistral.ai" {print $1}' /etc/hosts | sort -u | tr '\n' ' ')"
+    [ -n "$ips" ] || return 0
+    {
+        printf '# sandboxsh: api.eu.mistral.ai vhost on the allowlisted api.mistral.ai edge\n'
+        for ip in $ips; do printf '%s api.eu.mistral.ai\n' "$ip"; done
+    } >> /etc/hosts
+}
+pin_mistral_eu_alias
+
 # Seeding preserves old settings, so register the new image package separately.
 # Keep explicit versions and filters; boot never installs from the network.
-configure_pi_remote() {
+configure_pi_seeded_package() {
     local pi_settings="$1"
     local package_dir="$2"
+    local package_source="$3"
     local pi_tmp
     [ -f "$package_dir/package.json" ] || return 0
     pi_tmp="$(mktemp)"
-    jq 'if any(.packages[]?;
+    jq --arg source "$package_source" 'if any(.packages[]?;
             (if type == "string" then . else .source end)
-            | test("^npm:remote-pi(@|$)"))
-        then . else .packages = ((.packages // []) + ["npm:remote-pi"]) end' \
+            | . == $source or startswith($source + "@"))
+        then . else .packages = ((.packages // []) + [$source]) end' \
         "$pi_settings" > "$pi_tmp"
     install -m 0600 -o dev -g dev "$pi_tmp" "$pi_settings"
     rm -f "$pi_tmp"
 }
-configure_pi_remote "$HOME_DEV/.pi/agent/settings.json" \
-    "$HOME_DEV/.pi/agent/npm/node_modules/remote-pi"
+configure_pi_seeded_package "$HOME_DEV/.pi/agent/settings.json" \
+    "$HOME_DEV/.pi/agent/npm/node_modules/remote-pi" "npm:remote-pi"
+configure_pi_seeded_package "$HOME_DEV/.pi/agent/settings.json" \
+    "$HOME_DEV/.pi/agent/npm/node_modules/@janvitos/pi-better-prompt" "npm:@janvitos/pi-better-prompt"
 
-# The sideshow package bundles a skill named `sideshow`, the same name as the
-# skill the host mounts into ~/.agents/skills. pi loads one and reports the other
-# as skipped, so load only the extension from the package: `pi install` records
-# the plain source string, and the object form with an empty skills list keeps
-# the extension while dropping the bundled skills. Applied at boot so a shared
-# volume seeded by an older image, or a later `pi install`, converges too.
+# Exclude only sideshow's duplicate skill, retaining launch-video and extensions.
+# Handle pinned sources and existing resource filters without resetting them.
 configure_pi_package_filters() {
-    local pi_settings="$1"
+    local pi_settings
+    pi_settings="$(readlink -m -- "$1")"
     local pi_tmp
     [ -f "$pi_settings" ] || return 0
     jq empty "$pi_settings" >/dev/null 2>&1 || return 0
     pi_tmp="$(mktemp)"
     jq 'if .packages then .packages |= map(
-            if . == "npm:sideshow" then {source: ., skills: []} else . end)
+            (if type == "string" then . else .source end) as $source
+            | if $source == "npm:sideshow" or ($source | startswith("npm:sideshow@"))
+              then (if type == "string" then {source: .} else . end)
+                | if .skills == [] then .
+                  else .skills = (((.skills // ["skills/**"])
+                    | map(select(. != "!skills/sideshow/**"))) + ["!skills/sideshow/**"])
+                  end
+              else . end)
         else . end' "$pi_settings" > "$pi_tmp"
     install -m 0600 -o dev -g dev "$pi_tmp" "$pi_settings"
     rm -f "$pi_tmp"
 }
 configure_pi_package_filters "$HOME_DEV/.pi/agent/settings.json"
+
+# Compatibility for upstream packages still declaring Pi's runtime as bundled
+# dependencies. Pi supplies these modules; do not install or update at boot.
+configure_pi_extension_peers() {
+    local modules="$1"
+    local package manifest temporary
+    for package in remote-pi pi-codex-status; do
+        manifest="$modules/$package/package.json"
+        [ -f "$manifest" ] || continue
+        manifest="$(readlink -f -- "$manifest")"
+        temporary="$(mktemp)"
+        jq '
+            ["@earendil-works/pi-agent-core", "@earendil-works/pi-ai",
+             "@earendil-works/pi-coding-agent", "@earendil-works/pi-tui",
+             "@mariozechner/pi-agent-core", "@mariozechner/pi-ai",
+             "@mariozechner/pi-coding-agent", "@mariozechner/pi-tui",
+             "@sinclair/typebox", "typebox"] as $host
+            | reduce $host[] as $name (.;
+                if (.dependencies // {} | has($name))
+                then del(.dependencies[$name]) | .peerDependencies[$name] = "*"
+                else . end)' "$manifest" > "$temporary"
+        if ! cmp -s "$temporary" "$manifest"; then
+            install -m 0644 -o dev -g dev "$temporary" "$manifest"
+        fi
+        rm -f "$temporary"
+    done
+}
+configure_pi_extension_peers "$HOME_DEV/.pi/agent/npm/node_modules"
 
 # pnpm 12 fails an install whose dependencies carry unreviewed build scripts,
 # and pi's extensions do (pi-subagents pulls in esbuild). npm, pi's default,
@@ -299,6 +407,7 @@ install -m 0755 -o dev -g dev "$tmp" "$statusline"
 
 # Claude's in-tool sandbox and permission prompts are intentionally disabled:
 # the hardware VM and host-enforced network ACL are the security boundary.
+# Remove legacy compaction overrides so Claude uses its model's full context.
 # The status line is a default, not policy: an existing statusLine wins.
 existing='{}'
 if [ -f "$settings" ] && jq empty "$settings" >/dev/null 2>&1; then
@@ -307,8 +416,7 @@ fi
 printf '%s' "$existing" | jq --arg statusline "$statusline" '
     .sandbox={"enabled":false,"failIfUnavailable":false}
     | .permissions.defaultMode="bypassPermissions"
-    | .autoCompactEnabled=true
-    | .autoCompactWindow=160000
+    | del(.autoCompactEnabled, .autoCompactWindow)
     | .statusLine //= {"type":"command","command":$statusline}' > "$tmp"
 install -m 0600 -o dev -g dev "$tmp" "$settings"
 rm -f "$tmp"
@@ -415,6 +523,20 @@ for skills_dir in "$HOME_DEV/.claude/skills" "$HOME_DEV/.agents/skills" "$HOME_D
     link_skills "$host_skills" "$skills_dir"
     link_skills "$image_skills" "$skills_dir"
 done
+
+# Pi and pi-impeccable both discover ~/.agents/skills. Repoint only legacy
+# symlinks; leave real skill directories and the old Claude skill untouched.
+configure_pi_skill_links() {
+    local home="$1"
+    local canonical="$home/.agents/skills/impeccable"
+    local legacy="$home/.pi/agent/skills/impeccable"
+    [ -f "$canonical/SKILL.md" ] || return 0
+    [ -L "$legacy" ] || return 0
+    [ "$legacy/SKILL.md" -ef "$canonical/SKILL.md" ] && return 0
+    ln -sfn "$canonical" "$legacy"
+    chown -h dev:dev "$legacy"
+}
+configure_pi_skill_links "$HOME_DEV"
 
 # The host's user-level AGENTS.md is shared read-only under the same reasoning,
 # so agents in the VM follow the same rules as on the host. Pi and other agents

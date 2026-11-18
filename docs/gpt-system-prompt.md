@@ -63,7 +63,7 @@ configuration command offline at boot for both shared and project-local state.
 It enables Pi's global auto-compaction switch and writes native
 `compaction.modelOverrides` for GPT models in Pi's registry, including custom
 `models.json` entries. Each model gets
-`reserveTokens = max(16384, contextWindow - 160000)`, so Pi compacts above 160,000
+`reserveTokens = max(16384, contextWindow - 260000)`, so Pi compacts above 260,000
 estimated context tokens. Small-context models compact earlier, retaining at
 least Pi's default reserve. This does not reduce the model's advertised context
 window or replace Pi's summarizer. Non-GPT overrides, ordinary token budgets,

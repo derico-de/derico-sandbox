@@ -3,7 +3,9 @@
     "allowedDomains": [
       "linuxcontainers.org",
       "raw.githubusercontent.com",
-      "api.firecrawl.dev"
+      "api.firecrawl.dev",
+      "api.mistral.ai",
+      "api.eu.mistral.ai"
     ]
   },
   "filesystem": {

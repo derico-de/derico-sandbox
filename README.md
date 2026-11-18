@@ -39,7 +39,12 @@ kernel. Neither the host Docker socket nor the Incus control socket is exposed.
   shared across project VMs. This provides login-once behavior, but it deliberately
   means compromise of one project can read the shared agent credentials.
 - SSH, cloud, application, and other credentials remain on each persistent VM's
-  own disk unless you explicitly expose them.
+  own disk unless you explicitly expose them. Named secrets are the explicit
+  exception: the host keeps them only in the desktop keyring (`secret-tool`,
+  libsecret) — never as a plaintext file under `~/.config/sandboxsh`, which no
+  host agent process can read because no such file exists — and pushes a
+  declared secret only into the VMs whose `.sandboxsh.json` names it. See
+  [Secrets](#secrets).
 
 See [SECURITY.md](SECURITY.md) for the threat model and residual risks.
 
@@ -133,6 +138,56 @@ pi
 vibe
 ```
 
+### Mistral Large 4 in Pi
+
+Pi includes **Mistral Large 4** through its native Mistral provider, with
+streaming, tool calls, image input, and a 1,048,576-token context. In Pi, run
+`/login mistral` with your Mistral API key, then `/model mistral/mistral-large-4`.
+Alternatively, export `MISTRAL_API_KEY` before starting Pi. Vibe sign-in is
+separate; Pi does not read Vibe credentials.
+
+At boot, sandboxsh defaults this model to `high` thinking and reserves 262,144
+context tokens for output before compaction. Existing per-model tuning and your
+startup model are preserved. If you have a nonempty model-cycling list, this
+model is added to it. Boot also sets the native provider's `baseUrl` in
+`~/.pi/agent/models.json` to **`https://api.eu.mistral.ai`**, preserving
+credentials, other providers, and model tuning. Pi's native client appends
+`/v1/chat/completions` itself; including `/v1` in its base URL would duplicate
+the path. OpenAI-compatible Mistral configurations retain the `/v1` suffix.
+Explicit Mistral model URLs are routed to the EU endpoint too. This applies to shared and project-local
+agent state; no custom provider is needed. The built-in firewall allows
+`api.eu.mistral.ai:443`. After updating existing configurations, open `/model`
+or restart Pi to reload the endpoint; run `sandboxsh refresh-firewall --all`
+on the host to refresh existing boxes' allowlists. Boxes whose ACL snapshot
+predates the EU entry self-heal at boot: `agent-init.sh` aliases
+`api.eu.mistral.ai` to the pinned `api.mistral.ai` edge IPs (the EU vhost is
+served from those same IPs), because guest DNS often returns only AAAA for the
+EU name.
+
+#### Mistral Large 4 in Pi on the host
+
+The host's egress proxy blocks `*.mistral.ai`, so a host-side Pi fails every
+Mistral call with `fetch failed` (boxes are unaffected: their NIC ACL allows
+Mistral). On the host, the project extension `.pi/extensions/host-network.ts`
+does what the box boot does plus the missing egress:
+
+- it re-registers the native Mistral provider with
+  `baseUrl: https://api.eu.mistral.ai` (provider-level `baseUrl` overrides the
+  store models' endpoint; models and `auth.json` credentials are preserved),
+- it points Pi's `HTTP(S)_PROXY` at the egress proxy that
+  `guest/egress-proxy.py` runs as a systemd service inside the `derico-sandbox`
+  box (declared guest port **18899**, reached from the host at the box bridge
+  IP), keeping the inherited environment when the proxy is unreachable.
+
+After changing the declared ports or the endpoint allowlist, apply them once on
+the host (this also pins `api.eu.mistral.ai` in the guest `/etc/hosts`):
+
+```bash
+cd /home/maik/derico-sandbox && sandboxsh refresh-firewall
+```
+
+Then restart Pi. The extension only loads for Pi started inside this repo.
+
 ### Vibe models and updates
 
 The image installs Mistral Vibe 3.0.4 or newer. In Vibe, use `/model` to
@@ -140,6 +195,14 @@ select **Z.ai GLM 5.3** (`zai-glm-5-3`) or **Mistral Large 4**
 (`mistral-large-4`). Both use Mistral's API and your `MISTRAL_API_KEY`;
 no separate Z.ai account or firewall endpoint is needed. Run `vibe --setup`
 inside a box to sign in. Availability and billing depend on your Mistral account.
+
+Vibe's built-in HTTPS allowlist includes `api.mistral.ai`, `console.mistral.ai`,
+`chat.mistral.ai`, and `experiments.mistral.services` for inference, sign-in,
+account/workspace services, and startup feature evaluation. After updating
+sandboxsh, run `sandboxsh refresh-firewall` on the host in each existing
+project to apply endpoint changes; this does not recreate or restart the box.
+A model-catalog HTTP 401 is a separate authentication failure, not a blocked
+connection; sign in again with `vibe --setup`.
 
 Model entries are added at boot in both shared and project-local state, without
 changing your selected default or overwriting custom entries. Project-local
@@ -241,6 +304,7 @@ host; the Incus control socket is deliberately not exposed inside the VMs.
     "disk": "40GiB"
   },
   "agent_credentials": true,
+  "secrets": ["GITLAB_TOKEN"],
   "image": "sandboxsh/base"
 }
 ```
@@ -263,7 +327,7 @@ host; the Incus control socket is deliberately not exposed inside the VMs.
 
 ### Network
 
-The built-in allowlist covers agent APIs, GitHub, npm/PyPI,
+The built-in allowlist covers agent APIs, GitHub and GitLab, npm/PyPI,
 Debian/Node/Docker/Chrome package sources, Playwright's browser CDN, and the
 Docker Hub registry. Project additions require approval:
 
@@ -445,12 +509,161 @@ Set `"agent_credentials": false` for a project that must not see the shared
 agent volume; its agent state then stays VM-local while the same YOLO permission
 settings are applied.
 
+### Secrets
+
+A project declares the secrets it needs **by name** — values never appear in
+`.sandboxsh.json`:
+
+```json
+"secrets": ["GITLAB_TOKEN"]
+```
+
+Store the value once on the host, in the desktop keyring via libsecret's
+`secret-tool` (the value is read from a no-echo prompt, or from stdin when
+piped — never from argv or shell history):
+
+```bash
+sandboxsh secret set GITLAB_TOKEN   # or: printf '%s' "$TOKEN" | sandboxsh secret set GITLAB_TOKEN
+sandboxsh secret list                # names only, never values
+sandboxsh secret show GITLAB_TOKEN   # host terminal only
+sandboxsh secret delete GITLAB_TOKEN
+sandboxsh secret check               # declared vs. keyring for the current project
+```
+
+The entry lands in the freedesktop Secret Service under
+`service=sandboxsh account=GITLAB_TOKEN` — **no plaintext file is written
+under `~/.config/sandboxsh`**, so host agents (Claude Code, pi running as your
+Linux user) cannot read secrets from disk; they would need the keyring
+unlocked, which only a login session does. (`sandboxsh secret` refuses to
+run while plaintext secret files exist in `~/.config/sandboxsh/secrets`, and
+boxes can never mount that path — it is on the sensitive-mount reject list.)
+If no Secret Service is reachable (headless session, locked keyring), the
+commands fail with that explanation instead of falling back to a file.
+
+The default "Login" collection starts locked in sessions that did not go
+through PAM's keyring unlock (e.g. SSH, when `pam_gnome_keyring` is only in
+the GDM stack). Unlock it for the current session — the password is read from
+a no-echo prompt and passed to the daemon on stdin, never stored in history:
+
+```bash
+sandboxsh secret unlock     # type the keyring (login) password once
+```
+
+To unlock automatically at every login, enable the PAM module system-wide —
+`sudo pam-auth-update` and check "GNOME keyring", or add
+`session optional pam_gnome_keyring.so` to `/etc/pam.d/common-session`
+(`sshd` already includes it) — then log in again. `libpam-gnome-keyring`
+also keeps `common-password` wired so a password change re-keys the keyring.
+
+If you previously stored secrets as plaintext files, move them into the
+keyring (values are piped file-to-`secret-tool`, never printed, and a file is
+deleted only after the keyring roundtrip verifies):
+
+```bash
+sandboxsh secret migrate
+```
+
+**Loading the token only when `glab` runs.** Setting `GITLAB_TOKEN` also
+installs `~/.local/bin/glab-agent` (mode 0700) on the host:
+
+```bash
+#!/bin/bash
+set +x
+if ! token="$(secret-tool lookup service sandboxsh account GITLAB_TOKEN)" || [[ -z "$token" ]]; then
+    printf '%s\n' 'Could not load the GitLab agent token (keyring locked or secret not set).' >&2
+    exit 1
+fi
+GITLAB_HOST=gitlab.com GITLAB_TOKEN="$token" exec "$(command -v glab)" "$@"
+```
+
+So on the host, Pi (or you) runs `glab-agent mr create` etc., and
+`GITLAB_TOKEN` exists only inside the `glab` process — not in the prompt, not
+in shell history, not in Pi's general environment. Verify with
+`glab-agent api user | jq -r .username` (should print the service account).
+
+**Inside a box.** On `sandboxsh up`, the host reads each declared secret from
+the keyring and pushes it into the VM over the `incus exec` stdin stream (never
+in an argument list) as `/home/dev/.config/sandboxsh/secrets/GITLAB_TOKEN`
+(0600, owned by `dev`). The box gets the same treatment as the host:
+
+- `/usr/local/bin/glab-agent` — the wrapper above, but reading the 0600 file —
+  so the pi agent in the box runs `glab-agent mr create` and the token is
+  loaded only when `glab` runs. `glab` itself is baked into the golden image.
+- A git credential helper registered for `https://gitlab.com`, so HTTPS
+  clones/pushes authenticate as `oauth2` with the token without any exported
+  variable. (For SSH remotes, `git push` still uses the account's SSH key.)
+- The token is **not** exported into login shells or `/etc/profile.d` —
+  `sandboxsh shell`, `exec`, and `agent pi` all start without it in their
+  environment.
+
+`gitlab.com` (22, 443) is part of the built-in source-control allowlist like
+GitHub, so no per-project firewall approval is needed; the builder ACL covers
+it too (that is where the image downloads `glab` from).
+
+If a declared secret is missing from the keyring, `up` fails closed with
+`sandboxsh secret set <NAME>` as the remedy. Removing a name from `"secrets"`
+or running `sandboxsh secret delete` revokes it: the next `up` prunes the file
+from the VM and removes the wrappers. Changing `secrets` does not recreate the
+VM; like mounts, it syncs onto the existing instance. Note the residual risk
+that is inherent to same-UID processes: anything running as `dev` inside a box
+(including the agent) can read the box's own 0600 copy — the wrapper keeps the
+token out of the environment and history, not out of a compromised box.
+
 Pi includes `remote-pi` for mobile remote control and agent messaging. Run
 `/remote-pi` inside Pi to configure it; host pairing credentials are not copied.
 New images seed the package and register it in existing shared Pi settings at
 boot without replacing custom versions or resource filters. For existing VMs,
 run `pi install npm:remote-pi` inside a sandbox, then `/reload` in running Pi
 sessions. Shared-state sandboxes need the install only once.
+
+Pi also includes `@janvitos/pi-better-prompt` for global prompt history,
+keyboard editing, and activity statuses. New images register it in existing
+shared settings at boot without replacing custom versions or filters. For
+existing boxes, run `pi install npm:@janvitos/pi-better-prompt` and
+`pi remove npm:@hfalconer/pi-history` if previously installed (once for shared
+state, separately for each project-local box), then restart running Pi sessions.
+Host Pi history is not copied into the boxes.
+
+### Using your own remote-pi relay inside the boxes
+
+If the relay runs on host loopback (for example Docker publishes
+`127.0.0.1:3000` and Tailscale Serve exposes it to your phone), create a
+bridge-only endpoint once on the host:
+
+```bash
+sandboxsh remote-pi-gateway                   # bridge:3001 -> 127.0.0.1:3000
+sandboxsh refresh-firewall --all              # prompts for host sudo
+```
+
+Use `--port` and `--upstream-port` for other ports. The socket-activated user
+service binds only the Incus bridge address, never `0.0.0.0`; your host/mobile
+relay URL stays unchanged. Its configuration is stored in
+`~/.config/sandboxsh/remote-pi.json`. Only that bridge IP and TCP port are added
+to the host-enforced egress policy. To start it at boot without logging in:
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+`up`, `shell`, `exec`, and firewall refresh configure the VM's relay URL without
+rebuilding its image. Each VM keeps remote-pi's **identity, pairing, locks, and
+broker sockets on its own root disk**, bind-mounted at `~/.pi/remote`; agent
+packages and provider logins remain shared. Existing shared remote-pi files are
+left untouched, but their identity and paired devices are not copied between
+VMs. Inside each box, run `/remote-pi`, then `/remote-pi pair` once. Restart any
+Pi session that was running during migration. Pair again after recreating a VM.
+
+For a connection/reconnection check against a running relay, the repository has
+an opt-in Node test (it creates an ephemeral identity, not a saved pairing):
+
+```bash
+SANDBOXSH_TEST_RELAY=http://<bridge-address>:3001 \
+  node --test --test-isolation=none tests/remote-pi-gateway.test.mjs
+```
+
+Run it inside a box with `remote-pi` installed, or set
+`SANDBOXSH_TEST_REMOTE_PI_PACKAGE` to its installed package directory. Set
+`SANDBOXSH_TEST_RELAY_IDLE_MS=80000` to check beyond the client's liveness timeout.
 
 ## Host agent skills
 
@@ -509,15 +722,15 @@ The build installs:
 
 - Docker Engine, BuildKit, and Compose v2
 - Git, tig, curl, jq, ripgrep, fd, yazi, build-essential, PostgreSQL client,
-  Vim/Neovim
+  Vim/Neovim, and the GitLab CLI `glab` (for the `glab-agent` wrapper below)
 - Node.js 24 and pnpm; image-wide, project, and Pi package installs all use pnpm
 - Python 3, uv 0.13.4, pip 26.2.2, sigstore 4.5.1, and pixi 0.82.1;
   pip and sigstore use isolated uv tool environments with certifi 2026.10.19
 - ruff, pytest, tox/tox-uv, Invoke, and plonecli 7.0.0b14 or newer
 - OpenLDAP and SASL development headers for building `python-ldap`
 - Cairo, Pango, and image libraries for WeasyPrint-based PDF exports
-- Claude Code, pi (plus subagents/remote-pi/Impeccable/sideshow/Firecrawl/codex-status), and
-  Mistral Vibe
+- Claude Code, pi (plus subagents/remote-pi/better-prompt/Impeccable/sideshow/Firecrawl/codex-status),
+  and Mistral Vibe
 - Google Chrome and the Chrome DevTools MCP server (see below; amd64 only)
 - Playwright with its Chromium build, plus the Playwright MCP server
   (see below)
@@ -525,8 +738,8 @@ The build installs:
 - the `unslop` and `bro` writing skills from pstack, linked into every
   agent's skill directory (see *Skills in the image*)
 - a default git pre-push hook that requires `SANDBOXSH_ALLOW_PUSH=1`
-- Claude Code auto-compaction enabled with a 160,000-token window
-  (`autoCompactEnabled: true`, `autoCompactWindow: 160000`), applied at boot in
+- Claude Code's default auto-compaction and full model context window (including
+  1M-token models); legacy sandboxsh compaction overrides are removed at boot in
   both shared and project-local agent state
 - a default Claude Code status line (model, directory, branch, context-window
   usage, and five-hour/weekly plan-limit percentages), installed next to
@@ -536,8 +749,8 @@ The build installs:
   `ctx 12,345/272,000 tokens`, alongside the default footer; `?` means usage is
   unknown after compaction until the next response. Installed at boot in both
   shared and project-local agent state.
-- Pi auto-compaction enabled with per-GPT-model thresholds of 160,000 tokens
-  (smaller contexts compact earlier); non-GPT token budgets are unchanged.
+- Pi auto-compaction enabled with per-GPT-model thresholds of 260,000 tokens
+  (smaller contexts compact earlier); these overrides do not affect other model families.
   Applied at boot; see [host setup and refresh](docs/gpt-system-prompt.md#gpt-auto-compaction).
 - a Codex-derived GPT system profile for Pi, automatically appended for GPT
   models in both shared and project-local state. Other model families are
@@ -550,6 +763,12 @@ unreviewed build scripts, which pi's extensions have, so the extension tree at
 `~/.pi/agent/npm` carries `dangerouslyAllowAllBuilds: true` in its
 `pnpm-workspace.yaml`, enforced at every boot. That matches what npm would do
 and stays confined to that directory; projects keep pnpm's default policy.
+
+Pi 1.5 requires `pi-subagents` 0.86.0 or newer for background runners. Older
+versions incorrectly require the removed `pi-agent-core/node` and `chord`
+modules. New images install the compatible release; update existing shared or
+project-local state with `pi install npm:pi-subagents@^0.86.0`, then `/reload`
+in running Pi sessions. Apply the same update on hosts that use `pi-subagents`.
 
 Standalone `pip` and `pip3` use the isolated pip environment; Debian's system
 Python and `python3 -m pip` remain distro-managed. Project environments should
@@ -574,7 +793,7 @@ root inside a disposable worker VM:
 | `20-docker-node` | Docker Engine and Compose, Node.js 24, pnpm |
 | `30-user` | the `dev` account matched to your uid/gid, sudoers, `/workspaces` |
 | `40-browser` | Google Chrome, Chrome DevTools MCP, Playwright with Chromium, Yazi |
-| `50-agents` | sideshow, image skills, uv, pip, certifi, sigstore, pixi, Claude Code, pi and its extensions, uv tools |
+| `50-agents` | glab, sideshow, image skills, uv, pip, certifi, sigstore, pixi, Claude Code, pi and its extensions, uv tools |
 | `90-finalize` | git hooks, login profile, agent seed, guest helpers, cleanup, smoke checks |
 
 Every finished stage is kept as a stopped VM named `sandboxsh-cache-<key>` in
@@ -672,8 +891,13 @@ pi has no MCP support by design.
 [sideshow](https://github.com/modem-dev/sideshow) is a live surface a user
 watches in a browser while an agent publishes HTML, markdown, diffs, diagrams,
 and highlighted code to it. pi reaches it through the extension in the image
-(the package's bundled `sideshow` skill is filtered out at boot, so a host skill
-of the same name loads without a collision); Claude Code and Mistral Vibe have
+(the package's bundled `sideshow` skill is filtered out at boot, including
+version-pinned installs, while other bundled skills such as `launch-video` remain
+available). Legacy Pi Impeccable symlinks use the same copy as `~/.agents/skills`
+to avoid duplicate discovery. Boot also repairs outdated `remote-pi` and
+`pi-codex-status` manifests to declare Pi-provided modules as wildcard peers;
+rerun `/usr/local/sbin/sandboxsh-agent-init` after reinstalling those packages,
+then `/reload` in Pi. Claude Code and Mistral Vibe have
 no such extension, so the image installs the `sideshow` CLI globally and every
 agent in the VM can use it:
 

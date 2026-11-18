@@ -38,6 +38,8 @@ def test_help_exposes_expected_lifecycle() -> None:
         "agent",
         "image",
         "update",
+        "secret",
+        "credentials",
     ):
         assert command in result.output
 
@@ -239,7 +241,8 @@ def test_up_waits_for_recovering_agent_before_pinning_allowlist(
 
     assert result.exit_code == 0, result.output
     assert "Waiting for the Incus agent" in result.output
-    assert len(commands) == 4
+    # list + agent probe x2 + allowlist pin + secrets convergence exec
+    assert len(commands) == 5
     assert "bash" in commands[-1]
     assert not any(command[0] in ("start", "stop", "delete") for command in commands)
 

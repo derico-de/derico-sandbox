@@ -28,6 +28,11 @@ def test_firecrawl_endpoints_are_builtin(host: str) -> None:
     assert FirewallEntry(host, (443,)) in security.DEFAULT_ENDPOINTS
 
 
+@pytest.mark.parametrize("host", ["pool.ntp.org", "debian.pool.ntp.org"])
+def test_ntp_pools_are_builtin_udp_endpoints(host: str) -> None:
+    assert FirewallEntry(host, (123,), protocol="udp") in security.DEFAULT_ENDPOINTS
+
+
 def test_firecrawl_oauth_is_allowed_without_project_overrides(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -54,6 +59,66 @@ def test_firecrawl_oauth_is_allowed_without_project_overrides(
             "state": "enabled",
             "description": "sandboxsh resolved allowlist",
             "destination": "35.245.250.27,66.33.60.129,76.76.21.22",
+            "protocol": "tcp",
+            "destination_port": "443",
+        }
+    ]
+
+
+def test_vibe_startup_endpoints_are_allowed_without_project_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = project_config(tmp_path)
+    endpoints = {
+        "api.mistral.ai": ("93.184.216.34",),
+        "console.mistral.ai": ("93.184.216.35",),
+        "chat.mistral.ai": ("93.184.216.36",),
+        "experiments.mistral.services": ("93.184.216.37",),
+    }
+
+    def resolve(host: str) -> tuple[str, ...]:
+        if host not in endpoints:
+            raise SandboxshError(f"cannot resolve allowlisted host {host}")
+        return endpoints[host]
+
+    monkeypatch.setattr(security, "resolve_host", resolve)
+
+    policy = security.build_acl_policy(config)
+
+    assert policy.resolutions == endpoints
+    assert policy.document["egress"] == [
+        {
+            "action": "allow",
+            "state": "enabled",
+            "description": "sandboxsh resolved allowlist",
+            "destination": "93.184.216.34,93.184.216.35,93.184.216.36,93.184.216.37",
+            "protocol": "tcp",
+            "destination_port": "443",
+        }
+    ]
+
+
+def test_mistral_eu_endpoint_is_allowed_without_project_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = project_config(tmp_path)
+
+    def resolve(host: str) -> tuple[str, ...]:
+        if host != "api.eu.mistral.ai":
+            raise SandboxshError(f"cannot resolve allowlisted host {host}")
+        return ("93.184.216.38",)
+
+    monkeypatch.setattr(security, "resolve_host", resolve)
+
+    policy = security.build_acl_policy(config)
+
+    assert policy.resolutions == {"api.eu.mistral.ai": ("93.184.216.38",)}
+    assert policy.document["egress"] == [
+        {
+            "action": "allow",
+            "state": "enabled",
+            "description": "sandboxsh resolved allowlist",
+            "destination": "93.184.216.38",
             "protocol": "tcp",
             "destination_port": "443",
         }

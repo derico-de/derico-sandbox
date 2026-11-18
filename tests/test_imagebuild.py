@@ -56,6 +56,7 @@ def write_guest(root: Path, bodies: dict[str, str] | None = None) -> Path:
         (stages / name).write_text(f"#!/usr/bin/env bash\nset -euo pipefail\n{body}")
     (guest / "agent-init.sh").write_text("#!/usr/bin/env bash\necho agent\n")
     (guest / "instance-init.sh").write_text("#!/usr/bin/env bash\necho instance\n")
+    (guest / "remote-pi-init.sh").write_text("#!/usr/bin/env bash\necho remote\n")
     (guest / "gpt-system-indicator.js").write_text("export default function () {}\n")
     (guest / "gpt-system-prompt.md").write_text("# GPT profile\n")
     return guest
@@ -169,6 +170,7 @@ def test_stages_load_in_numeric_order_with_declared_inputs(tmp_path: Path) -> No
     assert finalize.files == (
         "agent-init.sh",
         "instance-init.sh",
+        "remote-pi-init.sh",
         "gpt-system-indicator.js",
         "gpt-system-prompt.md",
     )
@@ -456,6 +458,7 @@ def test_a_stage_runs_under_the_acl_with_pins_and_is_committed_by_stamp_then_ren
         f"{worker}/root/90-finalize.sh",
         f"{worker}/root/agent-init.sh",
         f"{worker}/root/instance-init.sh",
+        f"{worker}/root/remote-pi-init.sh",
         f"{worker}/root/gpt-system-indicator.js",
         f"{worker}/root/gpt-system-prompt.md",
     ]

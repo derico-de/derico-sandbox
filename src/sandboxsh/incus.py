@@ -17,6 +17,16 @@ import click
 from .config import Mount, ProjectConfig, parse_size
 from .errors import CommandTimeoutError, SandboxshError
 from .process import Result, Runner
+from .remote_pi import load_gateway
+from .secrets import (
+    GITLAB_CREDENTIAL_HELPER,
+    GUEST_GLAB_AGENT,
+    GUEST_SECRETS_DIR,
+    get_secret,
+    guest_gitlab_credential_helper,
+    guest_glab_agent_script,
+    require_secrets,
+)
 from .security import AclPolicy, build_acl_policy
 
 DEFAULT_POOL = os.environ.get("SANDBOXSH_STORAGE_POOL", "default")
@@ -887,7 +897,9 @@ class Incus:
                 str(os.getuid()),
                 str(os.getgid()),
             )
+            self._ensure_time_sync(config.instance_name)
             self._configure_git(config.instance_name)
+            self.sync_secrets(config)
             self._verify_guest(config.instance_name)
             return policy
         except Exception as error:
@@ -897,6 +909,35 @@ class Incus:
             except Exception as cleanup_error:
                 error.add_note(f"ACL cleanup also failed: {cleanup_error}")
             raise
+
+    def configure_remote_pi(self, config: ProjectConfig) -> None:
+        gateway = load_gateway()
+        if gateway is None:
+            return
+        from .imagebuild import packaged_guest_dir
+
+        script = (packaged_guest_dir() / "remote-pi-init.sh").read_text()
+        self.command(
+            "exec",
+            config.instance_name,
+            "--",
+            "bash",
+            "-c",
+            """set -euo pipefail
+install -d -m 0755 /etc/sandboxsh
+temporary="$(mktemp)"
+trap 'rm -f "$temporary"' EXIT
+cat > "$temporary"
+install -m 0755 "$temporary" /usr/local/sbin/sandboxsh-remote-pi-init
+printf '%s\\n' "$1" > /etc/sandboxsh/remote-pi.json
+chmod 0644 /etc/sandboxsh/remote-pi.json
+/usr/local/sbin/sandboxsh-remote-pi-init
+""",
+            "sandboxsh",
+            json.dumps({"relay": gateway.url}),
+            input_text=script,
+            timeout=CONTROL_TIMEOUT,
+        )
 
     def _check_disk_fits(self, config: ProjectConfig) -> None:
         """Refuse a root disk smaller than the image's before Incus does, in plain words.
@@ -918,6 +959,99 @@ class Incus:
             f"resources.disk to at least {template}"
         )
 
+    # One secret value per exec, passed on stdin so it never appears in the
+    # host or guest process argument lists.
+    _WRITE_SECRET_SCRIPT = """set -euo pipefail
+name="$1"
+dir=""" + GUEST_SECRETS_DIR + """
+install -d -m 0700 -o dev -g dev "$dir"
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp"
+install -m 0600 -o dev -g dev "$tmp" "$dir/$name"
+"""
+
+    def sync_secrets(self, config: ProjectConfig) -> None:
+        """Converge the VM's secret files and on-demand loaders with the config.
+
+        Declared secrets are read from the host keyring and written into the VM
+        as 0600 files owned by `dev`; anything no longer declared is pruned, so
+        removing a name from `"secrets"` (or `sandboxsh secret delete`) revokes
+        it on the next `up`. The wrappers (glab-agent, git credential helper)
+        load a value only when the tool runs — never into the shell environment.
+        Fails closed when a declared secret is not in the keyring.
+        """
+        require_secrets(config.secrets, self.runner)
+        for name in config.secrets:
+            value = get_secret(name, self.runner)
+            assert value is not None  # require_secrets just checked
+            self.command(
+                "exec",
+                config.instance_name,
+                "--",
+                "bash",
+                "-c",
+                self._WRITE_SECRET_SCRIPT,
+                "sandboxsh",
+                name,
+                input_text=value,
+                timeout=CONTROL_TIMEOUT,
+            )
+        self.command(
+            "exec",
+            config.instance_name,
+            "--",
+            "bash",
+            "-s",
+            "--",
+            *config.secrets,
+            input_text=self._secrets_sync_script(config.secrets),
+            timeout=CONTROL_TIMEOUT,
+        )
+
+    @staticmethod
+    def _secrets_sync_script(names: tuple[str, ...]) -> str:
+        """Prune undeclared files and wire the wrappers that load secrets on demand.
+
+        The script text carries names and paths only; values were pushed
+        separately above. The token is deliberately never exported into login
+        shells: glab-agent loads it per glab invocation, the git credential
+        helper reads the 0600 file, and a stale profile export is removed.
+        The declared names arrive as argv; nothing is baked into the script.
+        """
+        glab_agent = guest_glab_agent_script()
+        helper = guest_gitlab_credential_helper()
+        return f"""set -euo pipefail
+dir={GUEST_SECRETS_DIR}
+keep=" $@ "
+if [ -d "$dir" ]; then
+    for f in "$dir"/*; do
+        [ -f "$f" ] || continue
+        case "$keep" in
+            *" $(basename "$f") "*) ;;
+            *) rm -f "$f" ;;
+        esac
+    done
+fi
+rm -f /etc/profile.d/sandboxsh-secrets.sh
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+if printf '%s\\n' "$@" | grep -qx GITLAB_TOKEN; then
+    cat > "$tmp" <<'GLAB_AGENT'
+{glab_agent}GLAB_AGENT
+    install -m 0755 "$tmp" {GUEST_GLAB_AGENT}
+    cat > "$tmp" <<'HELPER'
+{helper}HELPER
+    install -m 0755 "$tmp" {GITLAB_CREDENTIAL_HELPER}
+    key=credential.https://gitlab.com.helper
+    if ! runuser -u dev -- git config --global --get "$key" >/dev/null 2>&1; then
+        runuser -u dev -- git config --global --add "$key" {GITLAB_CREDENTIAL_HELPER}
+    fi
+else
+    rm -f {GUEST_GLAB_AGENT} {GITLAB_CREDENTIAL_HELPER}
+fi
+"""
+
     def _configure_git(self, instance: str) -> None:
         for key in ("user.name", "user.email", "init.defaultBranch", "pull.rebase"):
             result = self.runner.run(["git", "config", "--global", "--get", key], check=False)
@@ -938,6 +1072,27 @@ class Incus:
                 key,
                 value,
             )
+
+    def _ensure_time_sync(self, instance: str) -> None:
+        """Sync the guest clock from internet NTP.
+
+        VMs boot with a stale system clock; the image bakes in systemd-timesyncd,
+        and this also covers instances created from older images without it.
+        """
+        self.command(
+            "exec",
+            instance,
+            "--",
+            "bash",
+            "-c",
+            "if ! dpkg -s systemd-timesyncd >/dev/null 2>&1; then "
+            "apt-get update -qq && "
+            "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "
+            "--no-install-recommends systemd-timesyncd; "
+            "fi; "
+            "systemctl enable --now systemd-timesyncd.service && "
+            "timedatectl set-ntp true",
+        )
 
     def _verify_guest(self, instance: str) -> None:
         result = self.command(

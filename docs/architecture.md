@@ -164,6 +164,16 @@ that assigns each published port to one project. Host-originated traffic also
 never crosses the IPv4 `FORWARD` hook, so publishing is unaffected by the
 container-runtime lockdown that the bridge rule works around.
 
+### Host-local remote-pi relay
+
+`remote-pi-gateway` installs a user systemd socket/proxy bound only to the
+restricted user's Incus bridge address. It forwards TCP/WebSocket traffic to
+`127.0.0.1:<upstream-port>` without changing Docker or Tailscale Serve. The trusted
+host configuration in `~/.config/sandboxsh/remote-pi.json` contributes exactly
+one private IP/port to the egress allowlist. `refresh-firewall --all` applies the
+policy to managed VMs without restarting them; each project's approvals still
+apply. The proxy starts at user login, or at boot if user lingering is enabled.
+
 ## Credential storage
 
 The shared filesystem volume is managed by the Incus storage pool, not a host
@@ -174,8 +184,34 @@ Seeding is therefore idempotent and stamped -- the image's agent packages are
 copied once per image build, and a file already on the volume always wins.
 Home paths are symlinked after the volume is mounted.
 
+Remote-pi is an exception to shared agent state. Its `~/.pi/remote` directory is
+bind-mounted from `/home/dev/.local/state/sandboxsh/remote-pi` on each VM's root
+disk. Unix sockets cannot connect across VM kernels, and sharing a machine
+identity would make independent brokers contend at the relay. Only existing
+configuration preferences are seeded; identities, pairing, locks and sockets
+are never copied. Shared originals stay intact beneath the VM-local bind mount.
+The host launcher also installs the helper and a boot service into older VMs,
+so no golden-image rebuild is needed to migrate them.
+
 This is intentionally a cross-project trust domain. Project-local credentials
 remain on each root disk and disappear on `destroy`/`recreate`.
+
+Named secrets (`"secrets": ["GITLAB_TOKEN"]` in `.sandboxsh.json`) are the one
+explicit exception: values live only in the host's freedesktop Secret Service
+(`secret-tool`, attributes `service=sandboxsh account=<NAME>`), never as a
+plaintext file — `~/.config/sandboxsh/secrets` is on the sensitive-mount reject
+list and `sandboxsh secret` refuses to run while plaintext files exist there,
+so host agents running as the user have no file to read and need the unlocked
+desktop keyring. `sandboxsh up` reads each declared value from the keyring and
+pushes it into the VM over the `incus exec` stdin stream — never in an argument
+list — as a 0600 file owned by `dev`. Inside the VM the token is loaded only on
+demand: the `glab-agent` wrapper exports `GITLAB_TOKEN` solely for the `glab`
+process, and the gitlab.com credential helper reads the file; nothing is
+exported into login shells or profile.d, keeping the token out of the agent's
+environment, shell history, and prompts. A declared but missing keyring entry
+fails `up` closed; undeclaring a name prunes its file and removes the wrappers
+from the VM on the next `up`. Like mounts, `secrets` is mutable policy and
+stays out of the immutable fingerprint, so changing it never recreates the VM.
 
 The host's user-level skill directories (`~/.agents/skills`, `~/.claude/skills`,
 `~/.vibe/skills`) are additionally shared with each VM as read-only disk

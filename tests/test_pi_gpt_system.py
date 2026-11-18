@@ -79,10 +79,10 @@ def test_gpt_compaction_uses_model_windows_and_preserves_other_settings(
         "reserveTokens": 32_000,
         "keepRecentTokens": 24_000,
         "modelOverrides": {
-            "openai-codex/gpt-6.1-sol": {"reserveTokens": 112_000, "keepRecentTokens": 30_000},
-            "openrouter/openai/gpt-5.6": {"reserveTokens": 840_000},
+            "openai-codex/gpt-6.1-sol": {"reserveTokens": 16_384, "keepRecentTokens": 30_000},
+            "openrouter/openai/gpt-5.6": {"reserveTokens": 740_000},
             "openai/gpt-4o": {"reserveTokens": 16_384},
-            "azure/deployment": {"reserveTokens": 240_000},
+            "azure/deployment": {"reserveTokens": 140_000},
             "anthropic/claude-opus-4-6": {"reserveTokens": 40_000},
         },
     }
@@ -131,7 +131,7 @@ def test_pi_cli_can_configure_gpt_compaction_offline_without_credentials(tmp_pat
     assert result.returncode == 0, result.stderr
     settings = json.loads((tmp_path / "settings.json").read_text())
     assert settings["compaction"]["enabled"] is True
-    assert settings["compaction"]["modelOverrides"]["test/gpt-test"]["reserveTokens"] == 112_000
+    assert settings["compaction"]["modelOverrides"]["test/gpt-test"]["reserveTokens"] == 16_384
     source = (GUEST / "agent-init.sh").read_text()
     assert "configure_pi_gpt_compaction\n" in source
     assert '--extension "$HOME_DEV/.pi/agent/extensions/gpt-system-indicator.ts"' in source

@@ -15,7 +15,7 @@ function isGpt(model) {
 
 export default function (pi) {
     pi.registerCommand("gpt-compaction", {
-        description: "Enable auto-compaction with a 160k GPT context threshold",
+        description: "Enable auto-compaction with a 260k GPT context threshold",
         handler: async (_args, ctx) => {
             const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
             const path = join(agentDir, "settings.json");
@@ -36,12 +36,12 @@ export default function (pi) {
                 overrides[key] = {
                     ...overrides[key],
                     // Small models retain at least Pi's default safety reserve.
-                    reserveTokens: Math.max(16384, model.contextWindow - 160000),
+                    reserveTokens: Math.max(16384, model.contextWindow - 260000),
                 };
             }
             // Follow existing dotfiles symlinks rather than replacing them.
             writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
-            if (ctx.hasUI) ctx.ui.notify("GPT auto-compaction configured at 160k. Run /reload.", "info");
+            if (ctx.hasUI) ctx.ui.notify("GPT auto-compaction configured at 260k. Run /reload.", "info");
         },
     });
 

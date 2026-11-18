@@ -16,6 +16,21 @@ from .imagebuild import DEFAULT_ALIAS, DEFAULT_SOURCE, ImageBuilder
 from .incus import CREDS_VOLUME, DEFAULT_POOL, Incus
 from .process import Runner
 from .publish import INSTALL_HELPER_HINT, Endpoint, Publisher
+from .remote_pi import Gateway, setup_gateway
+from .secrets import (
+    SERVICE,
+    assert_no_plaintext_store,
+    delete_secret,
+    get_secret,
+    install_host_glab_agent,
+    list_secrets,
+    migrate_plaintext_store,
+    missing_secrets,
+    require_secrets,
+    set_secret,
+    unlock_keyring,
+    validate_secret_name,
+)
 from .security import (
     AclPolicy,
     approved_publications,
@@ -125,6 +140,25 @@ def init_command(context: Context, name: str | None, no_up: bool) -> None:
     if not no_up:
         context.config_path = path
         _up(context, enter_shell=True)
+
+
+@cli.command("remote-pi-gateway")
+@click.option("--port", type=click.IntRange(1025, 65535), default=3001, show_default=True)
+@click.option("--upstream-port", type=click.IntRange(1025, 65535), default=3000, show_default=True)
+@click.pass_obj
+@handled
+def remote_pi_gateway_command(context: Context, port: int, upstream_port: int) -> None:
+    """Expose a loopback relay only on this user's Incus bridge."""
+    context.incus.verify_host_access()
+    network = context.incus.default_network()
+    address = context.incus.bridge_gateway(network)
+    if address is None:
+        raise SandboxshError("cannot determine the Incus bridge address")
+    gateway = Gateway(address, port, upstream_port)
+    setup_gateway(gateway, context.runner)
+    click.echo(f"remote-pi gateway: {gateway.url} -> 127.0.0.1:{upstream_port}")
+    click.echo("Run sandboxsh refresh-firewall --all to apply it to existing projects.")
+    click.echo("Each VM keeps its own identity; run /remote-pi pair inside each VM once.")
 
 
 @cli.command("approve")
@@ -246,6 +280,8 @@ def _withdraw(context: Context, config: ProjectConfig) -> None:
 
 def _up(context: Context, *, enter_shell: bool) -> None:
     config = context.config()
+    # Fail closed before any VM work when a declared secret is not stored yet.
+    require_secrets(config.secrets, context.runner)
     _verify_and_approve(context, config)
     _prime_sudo(context, "apply this project's host-enforced firewall")
     if context.incus.exists(config.instance_name):
@@ -258,6 +294,7 @@ def _up(context: Context, *, enter_shell: bool) -> None:
         context.incus.attach_acl(config)
         context.incus.start(config)
         context.incus.pin_allowlist(policy, instance=config.instance_name)
+        context.incus.sync_secrets(config)
         for target in attached:
             context.incus.wait_for_mount(config.instance_name, target)
             click.echo(f"mounted: {target}", err=True)
@@ -272,6 +309,7 @@ def _up(context: Context, *, enter_shell: bool) -> None:
             f"Created VM with {len(policy.document['egress'])} host-enforced egress rules.",
             err=True,
         )
+    context.incus.configure_remote_pi(config)
     # After start, because the proxy targets the address the VM just leased.
     _publish_and_report(context, config)
     if enter_shell:
@@ -297,6 +335,7 @@ def shell_command(context: Context) -> None:
     if context.incus.instance_status(config.instance_name) != "Running":
         raise SandboxshError("VM is not running; use `sandboxsh up`")
     context.incus.wait_for_agent(config.instance_name)
+    context.incus.configure_remote_pi(config)
     context.runner.exec(context.incus.shell_argv(config), env=context.incus.environment)
 
 
@@ -311,6 +350,7 @@ def exec_command(context: Context, command: tuple[str, ...]) -> None:
     if context.incus.instance_status(config.instance_name) != "Running":
         raise SandboxshError("VM is not running; use `sandboxsh up`")
     context.incus.wait_for_agent(config.instance_name)
+    context.incus.configure_remote_pi(config)
     context.runner.exec(
         context.incus.exec_argv(config, command),
         env=context.incus.exec_environment(command),
@@ -491,11 +531,29 @@ def unpublish_command(context: Context) -> None:
 
 
 @cli.command("refresh-firewall")
+@click.option("--all", "all_projects", is_flag=True, help="Refresh every managed project VM.")
 @click.pass_obj
 @handled
-def refresh_firewall_command(context: Context) -> None:
+def refresh_firewall_command(context: Context, all_projects: bool) -> None:
     """Re-resolve allowed names and atomically replace the Incus network ACL."""
-    config = context.config()
+    if not all_projects:
+        _refresh_firewall(context, context.config())
+        return
+    if context.config_path is not None:
+        raise SandboxshError("choose either --config or refresh-firewall --all")
+    context.incus.verify_host_access()
+    for record in context.incus.list_instances("ss-"):
+        path = (record.get("config") or {}).get("user.sandboxsh.config")
+        if not path:
+            continue
+        config = load_config(Path(path))
+        if config.instance_name != record["name"]:
+            raise SandboxshError(f"project config no longer matches VM {record['name']}: {path}")
+        click.echo(f"Refreshing {config.instance_name} ({path})")
+        _refresh_firewall(context, config)
+
+
+def _refresh_firewall(context: Context, config: ProjectConfig) -> None:
     _verify_and_approve(context, config)
     _prime_sudo(context, "replace this project's host-enforced firewall")
     policy = context.incus.apply_acl(config)
@@ -504,6 +562,7 @@ def refresh_firewall_command(context: Context) -> None:
     # A running guest keeps dialing the previous snapshot until it is re-pinned.
     if context.incus.instance_status(config.instance_name) == "Running":
         context.incus.pin_allowlist(policy, instance=config.instance_name)
+        context.incus.configure_remote_pi(config)
         # Declared ports are refreshed here too, so the listeners follow them.
         _publish_and_report(context, config)
     for host, addresses in sorted(policy.resolutions.items()):
@@ -548,6 +607,8 @@ def plan_command(context: Context) -> None:
         "tailnetPublicationRequiresHostApproval": bool(config.publishable),
         "sharedAgentCredentials": config.agent_credentials,
         "guestLocalOtherCredentials": True,
+        # Names only; values live in the host secret store, never in the config.
+        "declaredSecrets": list(config.secrets),
         "customNetworkAuthorityRequiresHostApproval": bool(config.firewall_allow),
         "unresolvedBuiltInEndpoints": list(policy.unresolved_defaults),
         "networkAcl": policy.document,
@@ -705,6 +766,149 @@ def image_cache_prune_command(
     for key in removed:
         click.echo(f"removed  {key}")
     click.echo(f"Pruned {len(removed)} cache entr{'y' if len(removed) == 1 else 'ies'}.")
+
+
+@cli.group("secret")
+def secret_group() -> None:
+    """Store host-side secrets in the desktop keyring; projects declare them by name."""
+
+
+def _read_secret_value() -> str:
+    """Read a secret from a no-echo prompt or stdin; never from argv or history."""
+    if sys.stdin.isatty():
+        import getpass
+
+        value = getpass.getpass("Secret value: ")
+        if getpass.getpass("Repeat secret value: ") != value:
+            raise SandboxshError("secret values do not match")
+    else:
+        value = sys.stdin.read()
+    value = value.rstrip("\r\n")
+    if not value:
+        raise SandboxshError("empty secret value")
+    return value
+
+
+@secret_group.command("set")
+@click.argument("name")
+@click.pass_obj
+@handled
+def secret_set_command(context: Context, name: str) -> None:
+    """Store NAME in the desktop keyring (value from prompt/stdin, never argv)."""
+    assert_no_plaintext_store()  # steer to `secret migrate` instead of a new file
+    validate_secret_name(name)
+    set_secret(name, _read_secret_value(), context.runner)
+    click.echo(f"Stored {name} in the desktop keyring (service={SERVICE} account={name}).")
+    click.echo(
+        "No plaintext file is written; host processes can only read it "
+        "while the keyring is unlocked."
+    )
+    if name == "GITLAB_TOKEN":
+        wrapper = install_host_glab_agent()
+        click.echo(
+            f"Host wrapper installed at {wrapper} (mode 0700): "
+            "it loads the token only when glab runs."
+        )
+    click.echo(
+        f'Declare it in {CONFIG_NAME} as "secrets": ["{name}"] to inject it into that box.'
+    )
+
+
+@secret_group.command("list")
+@click.pass_obj
+@handled
+def secret_list_command(context: Context) -> None:
+    """List keyring secret names (never values)."""
+    assert_no_plaintext_store()
+    names = list_secrets(context.runner)
+    if not names:
+        click.echo("No secrets stored in the desktop keyring.")
+        return
+    for name in names:
+        click.echo(name)
+
+
+@secret_group.command("show")
+@click.argument("name")
+@click.pass_obj
+@handled
+def secret_show_command(context: Context, name: str) -> None:
+    """Print a keyring secret's value (host terminal only)."""
+    value = get_secret(name, context.runner)
+    if value is None:
+        raise SandboxshError(f"no secret named {name} in the keyring (service={SERVICE})")
+    click.echo(value)
+
+
+@secret_group.command("delete")
+@click.argument("name")
+@click.pass_obj
+@handled
+def secret_delete_command(context: Context, name: str) -> None:
+    """Delete a keyring secret; declared boxes lose it on their next `up`."""
+    if not delete_secret(name, context.runner):
+        raise SandboxshError(f"no secret named {name} in the keyring (service={SERVICE})")
+    click.echo(f"Deleted {name}. Boxes that still declare it will fail `up` until it is re-set.")
+
+
+@secret_group.command("unlock")
+@click.pass_obj
+@handled
+def secret_unlock_command(context: Context) -> None:
+    """Unlock the default keyring collection for this session (no-echo password prompt)."""
+    import getpass
+
+    password = getpass.getpass("Keyring password (usually your login password): ")
+    if not password:
+        raise SandboxshError("empty password")
+    if not unlock_keyring(password, context.runner):
+        raise SandboxshError(
+            "the default keyring collection is still locked — wrong password, or no "
+            "gnome-keyring daemon reachable on this session's bus. If no known password "
+            "works, the login keyring password is lost; reset it: back up the file "
+            "(`mv ~/.local/share/keyrings/login.keyring "
+            "~/.local/share/keyrings/login.keyring.bak`), "
+            "enable the PAM module (`sudo pam-auth-update`, check \"GNOME keyring\" — adds "
+            "`session optional pam_gnome_keyring.so` to /etc/pam.d/common-session, which "
+            "sshd already includes), log out and back in. A fresh login keyring is then "
+            "created and unlocked with your current login password."
+        )
+    click.echo("Default keyring collection unlocked for this session.")
+
+
+@secret_group.command("migrate")
+@click.pass_obj
+@handled
+def secret_migrate_command(context: Context) -> None:
+    """Move plaintext files from ~/.config/sandboxsh/secrets into the keyring, then delete them."""
+    migrated = migrate_plaintext_store(context.runner)
+    if not migrated:
+        click.echo("No plaintext secrets to migrate.")
+        return
+    for name in migrated:
+        click.echo(f"Migrated {name} to the desktop keyring and deleted the plaintext file.")
+    if "GITLAB_TOKEN" in migrated:
+        wrapper = install_host_glab_agent()
+        click.echo(f"Host wrapper installed at {wrapper} (mode 0700).")
+
+
+@secret_group.command("check")
+@click.pass_obj
+@handled
+def secret_check_command(context: Context) -> None:
+    """Show which secrets the current project declares and whether the keyring has them."""
+    config = context.config()
+    assert_no_plaintext_store()
+    if not config.secrets:
+        click.echo(f"{config.path} declares no secrets.")
+        return
+    missing = missing_secrets(config.secrets, context.runner)
+    for name in config.secrets:
+        click.echo(f"{'ok     ' if name not in missing else 'missing'} {name}")
+    if missing:
+        raise SandboxshError(
+            f"run `sandboxsh secret set {missing[0]}` to store the missing value"
+        )
 
 
 @cli.group("credentials")

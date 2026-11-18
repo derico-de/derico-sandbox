@@ -53,6 +53,21 @@ def test_every_incus_command_forces_local_restricted_project() -> None:
     assert runner.commands[0][1]["env"]["INCUS_CONF"].endswith("/sandboxsh/incus-client")
 
 
+def test_ensure_time_sync_installs_and_enables_timesyncd() -> None:
+    runner = FakeRunner()
+    incus = Incus(runner)
+
+    incus._ensure_time_sync("ss-demo-1234")
+
+    command, _kwargs = runner.commands[0]
+    assert command[:4] == ["incus", "--force-local", "--project", f"user-{os.getuid()}"]
+    assert command[4:7] == ["exec", "ss-demo-1234", "--"]
+    script = command[-1]
+    assert "systemd-timesyncd" in script
+    assert "systemctl enable --now systemd-timesyncd.service" in script
+    assert "timedatectl set-ntp true" in script
+
+
 def test_verify_host_access_requires_incus_user_network_project() -> None:
     project = f"user-{os.getuid()}"
     runner = FakeRunner(

@@ -40,6 +40,23 @@ for skill in unslop bro; do
     grep -qx "name: $skill" "/opt/sandboxsh/image-skills/pstack/$skill/SKILL.md"
 done
 
+# glab (GitLab CLI), so boxes can drive GitLab through the glab-agent wrapper
+# that loads GITLAB_TOKEN only when glab runs. Releases are served from
+# gitlab.com, which the builder ACL allowlists like any source-control host.
+GLAB_VERSION=1.53.0
+GLAB_ARCH="$(dpkg --print-architecture)"
+case "$GLAB_ARCH" in
+    amd64) GLAB_ARCH=x86_64 ;;
+    arm64) GLAB_ARCH=arm64 ;;
+esac
+glab_tmp="$(mktemp -d)"
+curl -fsSL "https://gitlab.com/gitlab-org/glab/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_Linux_${GLAB_ARCH}.tar.gz" \
+    -o "$glab_tmp/glab.tar.gz"
+tar -xzf "$glab_tmp/glab.tar.gz" -C "$glab_tmp"
+install -m 0755 "$(find "$glab_tmp" -type f -name glab -perm -u+x | head -n 1)" /usr/local/bin/glab
+rm -rf "$glab_tmp"
+glab --version
+
 # Agent and Python tooling is installed as the non-root developer.
 runuser -u dev -- bash -lc '
 set -euo pipefail
@@ -86,8 +103,10 @@ vibe --version
 "$HOME/.local/bin/uv" tool install tox --with tox-uv
 "$HOME/.local/bin/uv" tool install invoke --with tomlkit
 "$HOME/.local/bin/uv" tool install "plonecli>=7.0.0b14"
-pi install npm:pi-subagents
+# Older runners require pi-agent-core/node and chord, removed from current Pi.
+pi install npm:pi-subagents@^0.86.0
 pi install npm:remote-pi
+pi install npm:@janvitos/pi-better-prompt
 pi install npm:pi-impeccable
 pi install npm:sideshow
 pi install npm:@narumitw/pi-firecrawl

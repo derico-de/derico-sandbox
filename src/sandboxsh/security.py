@@ -12,6 +12,7 @@ import click
 
 from .config import FirewallEntry, Mount, PortMapping, ProjectConfig, parse_firewall_entry
 from .errors import ConfigError, SandboxshError
+from .remote_pi import gateway_endpoints
 
 # These endpoints are part of the trusted base policy. Project configuration can
 # add endpoints, but additions require approval stored outside the mounted repo.
@@ -25,11 +26,18 @@ DEFAULT_ENDPOINTS: tuple[FirewallEntry, ...] = (
     FirewallEntry("auth.openai.com", (443,)),
     FirewallEntry("chatgpt.com", (443,)),
     FirewallEntry("api.mistral.ai", (443,)),
+    FirewallEntry("api.eu.mistral.ai", (443,)),  # Pi's EU inference endpoint.
+    FirewallEntry("console.mistral.ai", (443,)),  # Vibe sign-in and account status.
+    FirewallEntry("chat.mistral.ai", (443,)),  # Vibe workspace/session services.
+    FirewallEntry("experiments.mistral.services", (443,)),  # Vibe startup feature evaluation.
     FirewallEntry("api.firecrawl.dev", (443,)),
     FirewallEntry("mcp.firecrawl.dev", (443,)),
     FirewallEntry("www.firecrawl.dev", (443,)),  # MCP OAuth discovery and token exchange.
     FirewallEntry("github.com", (22, 443)),
     FirewallEntry("api.github.com", (443,)),
+    # GitLab is the same source-control endpoint class as GitHub; boxes that
+    # declare a GITLAB_TOKEN secret work against it out of the box.
+    FirewallEntry("gitlab.com", (22, 443)),
     FirewallEntry("codeload.github.com", (443,)),
     FirewallEntry("objects.githubusercontent.com", (443,)),
     FirewallEntry("raw.githubusercontent.com", (443,)),
@@ -53,6 +61,9 @@ DEFAULT_ENDPOINTS: tuple[FirewallEntry, ...] = (
     # manifest via registry-1 and then hit whichever CDN the blob URL names.
     FirewallEntry("production.cloudfront.docker.com", (443,)),
     FirewallEntry("impeccable.style", (443,)),
+    # Internet NTP so guest VM clocks sync automatically via systemd-timesyncd.
+    FirewallEntry("pool.ntp.org", (123,), protocol="udp"),
+    FirewallEntry("debian.pool.ntp.org", (123,), protocol="udp"),
 )
 
 
@@ -455,7 +466,7 @@ def build_acl_policy(
     grouped: dict[tuple[str, tuple[int, ...]], set[str]] = defaultdict(set)
     resolutions: dict[str, tuple[str, ...]] = {}
     unresolved_defaults = []
-    for entry in (*DEFAULT_ENDPOINTS, *host_endpoints()):
+    for entry in (*DEFAULT_ENDPOINTS, *host_endpoints(), *gateway_endpoints()):
         try:
             addresses = resolve_host(entry.host)
         except SandboxshError:
