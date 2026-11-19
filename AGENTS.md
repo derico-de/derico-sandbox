@@ -9,4 +9,5 @@
 - Keep shell control variables such as `HOME`, `PATH`, and `TMPDIR` unchanged; use task-specific variable names instead.
 - For `rm -rf`, first verify the intended target and change into its parent directory. Only after `cd` succeeds, delete a single quoted basename with `rm -rf -- 'name-of-the-file-or-folder'`; never pass a path.
 - Before every `rm -rf`, explicitly check that the target name is nonempty, is neither `.` nor `..`, and contains neither `/` nor `*`. Abort deletion if any check fails; never use globs or unchecked variables as deletion targets.
+- commit your changes after the work is done
 
