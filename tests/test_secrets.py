@@ -21,6 +21,7 @@ from sandboxsh.secrets import (
     assert_no_plaintext_store,
     delete_secret,
     get_secret,
+    gitlab_token_name,
     guest_gitlab_credential_helper,
     guest_glab_agent_script,
     guest_secrets_note,
@@ -275,9 +276,9 @@ def assert_bash_ok(script: str) -> None:
 
 
 def test_guest_wrappers_load_the_token_only_when_the_tool_runs() -> None:
-    glab_agent = guest_glab_agent_script()
-    helper = guest_gitlab_credential_helper()
-    host_wrapper = host_glab_agent_script()
+    glab_agent = guest_glab_agent_script("GITLAB_TOKEN")
+    helper = guest_gitlab_credential_helper("GITLAB_TOKEN")
+    host_wrapper = host_glab_agent_script("GITLAB_TOKEN")
     for script in (glab_agent, helper, host_wrapper):
         assert_bash_ok(script)
         assert "glpat" not in script  # no value is ever baked into a script
@@ -285,7 +286,7 @@ def test_guest_wrappers_load_the_token_only_when_the_tool_runs() -> None:
     # glab-agent exports the token only into the glab process environment.
     assert f'token_file={GUEST_SECRETS_DIR}/GITLAB_TOKEN' in glab_agent
     # The in-box note tells agents the token is not an env var.
-    note = guest_secrets_note()
+    note = guest_secrets_note(("GITLAB_TOKEN",))
     assert "NOT exported into the shell environment" in note
     assert "glab-agent <glab args>" in note
     assert "glpat" not in note
@@ -297,9 +298,20 @@ def test_guest_wrappers_load_the_token_only_when_the_tool_runs() -> None:
     assert "secret-tool lookup service sandboxsh account GITLAB_TOKEN" in host_wrapper
 
 
+def test_gitlab_token_name_accepts_suffixed_names() -> None:
+    assert gitlab_token_name(("GITLAB_TOKEN",)) == "GITLAB_TOKEN"
+    assert gitlab_token_name(("API_KEY", "GITLAB_TOKEN_BPG")) == "GITLAB_TOKEN_BPG"
+    assert gitlab_token_name(("API_KEY",)) is None
+    # The suffixed name is baked into the wrappers, never a value.
+    bpg_path = f"{GUEST_SECRETS_DIR}/GITLAB_TOKEN_BPG"
+    assert bpg_path in guest_glab_agent_script("GITLAB_TOKEN_BPG")
+    assert bpg_path in guest_gitlab_credential_helper("GITLAB_TOKEN_BPG")
+    assert "account GITLAB_TOKEN_BPG" in host_glab_agent_script("GITLAB_TOKEN_BPG")
+
+
 def test_install_host_glab_agent_writes_0700_wrapper(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
-    target = install_host_glab_agent()
+    target = install_host_glab_agent("GITLAB_TOKEN")
     assert target == tmp_path / ".local/bin/glab-agent"
     assert stat.S_IMODE(target.stat().st_mode) == 0o700
     assert_bash_ok(target.read_text())
@@ -443,6 +455,24 @@ def test_sync_secrets_pushes_values_via_stdin_and_installs_wrappers(tmp_path: Pa
     assert_bash_ok(script)
 
 
+def test_sync_secrets_uses_a_suffixed_gitlab_token_name(tmp_path: Path) -> None:
+    incus, runner = make_incus(
+        tmp_path, ["GITLAB_TOKEN_BPG"], {"GITLAB_TOKEN_BPG": "glpat-bpg-value"}
+    )
+    config = load_config(tmp_path / ".sandboxsh.json")
+
+    incus.sync_secrets(config)
+
+    assert runner.commands[0][-1] == "GITLAB_TOKEN_BPG"
+    script = runner.kwargs[-1]["input_text"]
+    assert "glpat-bpg-value" not in script
+    assert f'token_file={GUEST_SECRETS_DIR}/GITLAB_TOKEN_BPG' in script
+    assert f'[ -r {GUEST_SECRETS_DIR}/GITLAB_TOKEN_BPG ]' in script
+    assert f"install -m 0755 \"$tmp\" {GUEST_GLAB_AGENT}" in script
+    assert "want_gitlab=yes" in script
+    assert_bash_ok(script)
+
+
 def test_sync_secrets_prunes_and_removes_wrappers_when_undeclared(tmp_path: Path) -> None:
     incus, runner = make_incus(tmp_path, [], {})
     config = load_config(tmp_path / ".sandboxsh.json")
@@ -454,4 +484,7 @@ def test_sync_secrets_prunes_and_removes_wrappers_when_undeclared(tmp_path: Path
     assert f"rm -f {GUEST_GLAB_AGENT} {GITLAB_CREDENTIAL_HELPER}" in script
     assert "rm -f /etc/profile.d/sandboxsh-secrets.sh" in script
     assert f"rm -f {GUEST_SECRETS_NOTE}" in script
+    assert "want_gitlab=no" in script
+    # A dangling gitconfig entry pointing at the removed helper is unset.
+    assert 'git config --global --unset "$key"' in script
     assert_bash_ok(script)

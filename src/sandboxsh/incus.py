@@ -24,6 +24,7 @@ from .secrets import (
     GUEST_SECRETS_DIR,
     GUEST_SECRETS_NOTE,
     get_secret,
+    gitlab_token_name,
     guest_gitlab_credential_helper,
     guest_glab_agent_script,
     guest_secrets_note,
@@ -1019,13 +1020,17 @@ install -m 0600 -o dev -g dev "$tmp" "$dir/$name"
         separately above. The token is deliberately never exported into login
         shells: glab-agent loads it per glab invocation, the git credential
         helper reads the 0600 file, and a stale profile export is removed.
-        The declared names arrive as argv; nothing is baked into the script.
+        The declared names arrive as argv; only the token NAME (never a value)
+        is baked into the wrapper scripts.
         """
-        glab_agent = guest_glab_agent_script()
-        helper = guest_gitlab_credential_helper()
-        note = guest_secrets_note()
+        token_name = gitlab_token_name(names) or "GITLAB_TOKEN"
+        glab_agent = guest_glab_agent_script(token_name)
+        helper = guest_gitlab_credential_helper(token_name)
+        note = guest_secrets_note(names)
+        wanted = "yes" if gitlab_token_name(names) else "no"
         return f"""set -euo pipefail
 dir={GUEST_SECRETS_DIR}
+want_gitlab={wanted}
 keep=" $@ "
 if [ -d "$dir" ]; then
     for f in "$dir"/*; do
@@ -1046,7 +1051,7 @@ if [ "$#" -gt 0 ]; then
 else
     rm -f {GUEST_SECRETS_NOTE}
 fi
-if printf '%s\\n' "$@" | grep -qx GITLAB_TOKEN; then
+if [ "$want_gitlab" = yes ]; then
     cat > "$tmp" <<'GLAB_AGENT'
 {glab_agent}GLAB_AGENT
     install -m 0755 "$tmp" {GUEST_GLAB_AGENT}
@@ -1059,6 +1064,11 @@ if printf '%s\\n' "$@" | grep -qx GITLAB_TOKEN; then
     fi
 else
     rm -f {GUEST_GLAB_AGENT} {GITLAB_CREDENTIAL_HELPER}
+    key=credential.https://gitlab.com.helper
+    current="$(runuser -u dev -- git config --global --get "$key" 2>/dev/null || true)"
+    if [ "$current" = "{GITLAB_CREDENTIAL_HELPER}" ]; then
+        runuser -u dev -- git config --global --unset "$key"
+    fi
 fi
 """
 

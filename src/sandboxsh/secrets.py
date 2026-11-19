@@ -240,11 +240,19 @@ def require_secrets(names: tuple[str, ...], runner: Runner) -> None:
         )
 
 
-def guest_glab_agent_script() -> str:
-    """The in-box wrapper: GITLAB_TOKEN exists only inside the glab process."""
+def gitlab_token_name(names: tuple[str, ...] | list[str]) -> str | None:
+    """The declared secret that carries the GitLab token, e.g. GITLAB_TOKEN_BPG."""
+    for name in names:
+        if name.startswith("GITLAB") and "TOKEN" in name:
+            return name
+    return None
+
+
+def guest_glab_agent_script(token_name: str) -> str:
+    """The in-box wrapper: the token exists only inside the glab process."""
     return f"""#!/bin/bash
 set +x
-token_file={GUEST_SECRETS_DIR}/GITLAB_TOKEN
+token_file={GUEST_SECRETS_DIR}/{token_name}
 if ! token="$(cat "$token_file" 2>/dev/null)" || [[ -z "$token" ]]; then
     printf '%s\\n' 'Could not load the GitLab agent token.' >&2
     exit 1
@@ -258,7 +266,7 @@ GITLAB_HOST=gitlab.com GITLAB_TOKEN="$token" exec "$glab" "$@"
 """
 
 
-def guest_gitlab_credential_helper() -> str:
+def guest_gitlab_credential_helper(token_name: str) -> str:
     """Git credential helper for gitlab.com HTTPS; reads the 0600 token file."""
     return f"""#!/bin/sh
 # sandboxsh: answer git credential requests for GitLab from the pushed token file.
@@ -268,26 +276,27 @@ while IFS='=' read -r key value; do
 done
 case "$host" in
     gitlab.com|*.gitlab.com)
-        if [ -r {GUEST_SECRETS_DIR}/GITLAB_TOKEN ]; then
-            printf 'username=oauth2\\npassword=%s\\n' "$(cat {GUEST_SECRETS_DIR}/GITLAB_TOKEN)"
+        if [ -r {GUEST_SECRETS_DIR}/{token_name} ]; then
+            printf 'username=oauth2\\npassword=%s\\n' "$(cat {GUEST_SECRETS_DIR}/{token_name})"
         fi
         ;;
 esac
 """
 
 
-def guest_secrets_note() -> str:
+def guest_secrets_note(names: tuple[str, ...]) -> str:
     """In-box usage note for agents: secrets are files + wrappers, not env vars."""
+    token_name = gitlab_token_name(names) or "GITLAB_TOKEN"
     return f"""# sandboxsh secrets in this box
 
-The project's `.sandboxsh.json` declares secrets by name (`"secrets"`); each
-value is stored here as a 0600 file, one per name (e.g. `GITLAB_TOKEN`).
+The project's `.sandboxsh.json` declares secrets by name (`"secrets"`):
+{", ".join(names)}. Each value is stored here as a 0600 file, one per name.
 They are intentionally NOT exported into the shell environment — do not
 expect `$GITLAB_TOKEN` to be set.
 
 Use them through the wrappers instead:
 
-- `glab-agent <glab args>` — `/usr/local/bin/glab-agent` loads `GITLAB_TOKEN`
+- `glab-agent <glab args>` — `/usr/local/bin/glab-agent` loads the GitLab token
   only for the `glab` process, e.g. `glab-agent mr create`, `glab-agent api user`
 - `git` over HTTPS to gitlab.com authenticates automatically via the installed
   credential helper (username `oauth2`); SSH remotes need the account's SSH key
@@ -295,16 +304,16 @@ Use them through the wrappers instead:
 For direct API calls prefer `glab-agent api <path>`. Only if a tool truly
 needs the raw token, read the file without putting it into argv or history:
 
-    curl -H @<(printf 'PRIVATE-TOKEN: %s' "$(cat {GUEST_SECRETS_DIR}/GITLAB_TOKEN)") \\
+    curl -H @<(printf 'PRIVATE-TOKEN: %s' "$(cat {GUEST_SECRETS_DIR}/{token_name})") \\
         https://gitlab.com/api/v4/user
 """
 
 
-def host_glab_agent_script() -> str:
-    """Host wrapper: loads GITLAB_TOKEN from the keyring only when glab runs."""
+def host_glab_agent_script(token_name: str) -> str:
+    """Host wrapper: loads the token from the keyring only when glab runs."""
     return f"""#!/bin/bash
 set +x
-if ! token="$(secret-tool lookup service {SERVICE} account GITLAB_TOKEN)" || [[ -z "$token" ]]; then
+if ! token="$(secret-tool lookup service {SERVICE} account {token_name})" || [[ -z "$token" ]]; then
     printf '%s\\n' 'Could not load the GitLab agent token (keyring locked or secret not set).' >&2
     exit 1
 fi
@@ -317,12 +326,12 @@ GITLAB_HOST=gitlab.com GITLAB_TOKEN="$token" exec "$glab" "$@"
 """
 
 
-def install_host_glab_agent() -> Path:
+def install_host_glab_agent(token_name: str) -> Path:
     """Write ~/.local/bin/glab-agent (0700); the wrapper itself holds no secret."""
     target = Path.home() / ".local/bin/glab-agent"
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(target.name + ".tmp")
-    temporary.write_text(host_glab_agent_script())
+    temporary.write_text(host_glab_agent_script(token_name))
     temporary.chmod(0o700)
     os.replace(temporary, target)
     return target

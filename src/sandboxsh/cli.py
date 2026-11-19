@@ -22,6 +22,7 @@ from .secrets import (
     assert_no_plaintext_store,
     delete_secret,
     get_secret,
+    gitlab_token_name,
     install_host_glab_agent,
     list_secrets,
     migrate_plaintext_store,
@@ -803,8 +804,8 @@ def secret_set_command(context: Context, name: str) -> None:
         "No plaintext file is written; host processes can only read it "
         "while the keyring is unlocked."
     )
-    if name == "GITLAB_TOKEN":
-        wrapper = install_host_glab_agent()
+    if gitlab_token_name((name,)):
+        wrapper = install_host_glab_agent(name)
         click.echo(
             f"Host wrapper installed at {wrapper} (mode 0700): "
             "it loads the token only when glab runs."
@@ -887,8 +888,9 @@ def secret_migrate_command(context: Context) -> None:
         return
     for name in migrated:
         click.echo(f"Migrated {name} to the desktop keyring and deleted the plaintext file.")
-    if "GITLAB_TOKEN" in migrated:
-        wrapper = install_host_glab_agent()
+    token_name = gitlab_token_name(migrated)
+    if token_name:
+        wrapper = install_host_glab_agent(token_name)
         click.echo(f"Host wrapper installed at {wrapper} (mode 0700).")
 
 
