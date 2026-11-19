@@ -60,8 +60,14 @@ done
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 fail() { echo "install.sh: $*" >&2; exit 1; }
 
+require_sudo() {
+    command -v sudo >/dev/null || fail "missing dependency: sudo"
+    sudo -v || fail "administrator access is required; rerun ./install.sh in an interactive terminal and authenticate with sudo"
+}
+
 if [ "$INSTALL_DEPS" = 1 ]; then
     command -v apt-get >/dev/null || fail "automatic dependency install currently supports apt hosts"
+    require_sudo
     say "Installing host dependencies"
     sudo apt-get update
     if ! sudo apt-get install -y incus qemu-system-x86 ovmf pipx git kmod; then
@@ -69,9 +75,22 @@ if [ "$INSTALL_DEPS" = 1 ]; then
     fi
 fi
 
-for command in incus pipx git modprobe; do
+for command in incus pipx git; do
     command -v "$command" >/dev/null || fail "missing dependency: $command"
 done
+
+# Debian user shells can omit sbin even though kmod is installed. Resolve the
+# privileged utility without changing the caller's PATH or relying on sudo's.
+MODPROBE="$(command -v modprobe || true)"
+if [ -z "$MODPROBE" ]; then
+    for candidate in /usr/sbin/modprobe /sbin/modprobe; do
+        if [ -x "$candidate" ]; then
+            MODPROBE="$candidate"
+            break
+        fi
+    done
+fi
+[ -n "$MODPROBE" ] || fail "missing dependency: modprobe (install kmod)"
 
 # Incus before 6.0.6/6.22.0 starts a bridged NIC by resolving `security.acls` in
 # the instance's project, while ACLs can only be created in the `default` network
@@ -92,8 +111,12 @@ if [ -n "$INCUS_VERSION" ] && incus_acl_lookup_broken "$INCUS_VERSION"; then
 fi
 [ -e /dev/kvm ] || fail "/dev/kvm is missing; enable CPU virtualization/KVM"
 
+if [ "$INSTALL_DEPS" = 0 ]; then
+    require_sudo
+fi
+
 say "Loading bridge netfilter support"
-sudo modprobe br_netfilter
+sudo "$MODPROBE" br_netfilter
 printf 'br_netfilter\n' | sudo tee /etc/modules-load.d/sandboxsh.conf >/dev/null
 
 say "Enabling Incus services"
