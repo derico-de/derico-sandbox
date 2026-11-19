@@ -22,9 +22,11 @@ from .secrets import (
     GITLAB_CREDENTIAL_HELPER,
     GUEST_GLAB_AGENT,
     GUEST_SECRETS_DIR,
+    GUEST_SECRETS_NOTE,
     get_secret,
     guest_gitlab_credential_helper,
     guest_glab_agent_script,
+    guest_secrets_note,
     require_secrets,
 )
 from .security import AclPolicy, build_acl_policy
@@ -1021,6 +1023,7 @@ install -m 0600 -o dev -g dev "$tmp" "$dir/$name"
         """
         glab_agent = guest_glab_agent_script()
         helper = guest_gitlab_credential_helper()
+        note = guest_secrets_note()
         return f"""set -euo pipefail
 dir={GUEST_SECRETS_DIR}
 keep=" $@ "
@@ -1036,6 +1039,13 @@ fi
 rm -f /etc/profile.d/sandboxsh-secrets.sh
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
+if [ "$#" -gt 0 ]; then
+    cat > "$tmp" <<'NOTE'
+{note}NOTE
+    install -m 0644 -o dev -g dev "$tmp" {GUEST_SECRETS_NOTE}
+else
+    rm -f {GUEST_SECRETS_NOTE}
+fi
 if printf '%s\\n' "$@" | grep -qx GITLAB_TOKEN; then
     cat > "$tmp" <<'GLAB_AGENT'
 {glab_agent}GLAB_AGENT

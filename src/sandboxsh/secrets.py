@@ -33,6 +33,7 @@ MAX_SECRET_BYTES = 64 * 1024
 SERVICE = "sandboxsh"
 
 GUEST_SECRETS_DIR = "/home/dev/.config/sandboxsh/secrets"
+GUEST_SECRETS_NOTE = "/home/dev/.config/sandboxsh/SECRETS.md"
 GUEST_GLAB_AGENT = "/usr/local/bin/glab-agent"
 GITLAB_CREDENTIAL_HELPER = "/usr/local/bin/sandboxsh-git-credential-gitlab"
 
@@ -272,6 +273,30 @@ case "$host" in
         fi
         ;;
 esac
+"""
+
+
+def guest_secrets_note() -> str:
+    """In-box usage note for agents: secrets are files + wrappers, not env vars."""
+    return f"""# sandboxsh secrets in this box
+
+The project's `.sandboxsh.json` declares secrets by name (`"secrets"`); each
+value is stored here as a 0600 file, one per name (e.g. `GITLAB_TOKEN`).
+They are intentionally NOT exported into the shell environment — do not
+expect `$GITLAB_TOKEN` to be set.
+
+Use them through the wrappers instead:
+
+- `glab-agent <glab args>` — `/usr/local/bin/glab-agent` loads `GITLAB_TOKEN`
+  only for the `glab` process, e.g. `glab-agent mr create`, `glab-agent api user`
+- `git` over HTTPS to gitlab.com authenticates automatically via the installed
+  credential helper (username `oauth2`); SSH remotes need the account's SSH key
+
+For direct API calls prefer `glab-agent api <path>`. Only if a tool truly
+needs the raw token, read the file without putting it into argv or history:
+
+    curl -H @<(printf 'PRIVATE-TOKEN: %s' "$(cat {GUEST_SECRETS_DIR}/GITLAB_TOKEN)") \\
+        https://gitlab.com/api/v4/user
 """
 
 

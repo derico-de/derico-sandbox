@@ -17,11 +17,13 @@ from sandboxsh.secrets import (
     GITLAB_CREDENTIAL_HELPER,
     GUEST_GLAB_AGENT,
     GUEST_SECRETS_DIR,
+    GUEST_SECRETS_NOTE,
     assert_no_plaintext_store,
     delete_secret,
     get_secret,
     guest_gitlab_credential_helper,
     guest_glab_agent_script,
+    guest_secrets_note,
     host_glab_agent_script,
     install_host_glab_agent,
     keyring_locked,
@@ -282,6 +284,11 @@ def test_guest_wrappers_load_the_token_only_when_the_tool_runs() -> None:
 
     # glab-agent exports the token only into the glab process environment.
     assert f'token_file={GUEST_SECRETS_DIR}/GITLAB_TOKEN' in glab_agent
+    # The in-box note tells agents the token is not an env var.
+    note = guest_secrets_note()
+    assert "NOT exported into the shell environment" in note
+    assert "glab-agent <glab args>" in note
+    assert "glpat" not in note
     assert 'GITLAB_HOST=gitlab.com GITLAB_TOKEN="$token" exec "$glab" "$@"' in glab_agent
     # The credential helper reads the 0600 file, not an exported env var.
     assert f'[ -r {GUEST_SECRETS_DIR}/GITLAB_TOKEN ]' in helper
@@ -427,6 +434,8 @@ def test_sync_secrets_pushes_values_via_stdin_and_installs_wrappers(tmp_path: Pa
     assert runner.commands[-1][-1] == "GITLAB_TOKEN"
     # glab-agent + credential helper are installed; no login-shell export remains.
     assert f"install -m 0755 \"$tmp\" {GUEST_GLAB_AGENT}" in script
+    assert f"install -m 0644 -o dev -g dev \"$tmp\" {GUEST_SECRETS_NOTE}" in script
+    assert "glab-agent <glab args>" in script
     assert f"install -m 0755 \"$tmp\" {GITLAB_CREDENTIAL_HELPER}" in script
     assert "rm -f /etc/profile.d/sandboxsh-secrets.sh" in script
     assert 'GITLAB_HOST=gitlab.com GITLAB_TOKEN="$token" exec "$glab" "$@"' in script
@@ -444,4 +453,5 @@ def test_sync_secrets_prunes_and_removes_wrappers_when_undeclared(tmp_path: Path
     script = runner.kwargs[-1]["input_text"]
     assert f"rm -f {GUEST_GLAB_AGENT} {GITLAB_CREDENTIAL_HELPER}" in script
     assert "rm -f /etc/profile.d/sandboxsh-secrets.sh" in script
+    assert f"rm -f {GUEST_SECRETS_NOTE}" in script
     assert_bash_ok(script)
