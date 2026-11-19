@@ -242,8 +242,12 @@ def test_up_waits_for_recovering_agent_before_pinning_allowlist(
     assert result.exit_code == 0, result.output
     assert "Waiting for the Incus agent" in result.output
     # list + agent probe x2 + allowlist pin + secrets convergence exec
-    assert len(commands) == 5
-    assert "bash" in commands[-1]
+    # + agent-init probe + agent-init re-run for new host skills
+    assert len(commands) == 7
+    assert commands[-2] == ["exec", project.instance_name, "--", "test", "-x",
+                            "/usr/local/sbin/sandboxsh-agent-init"]
+    assert commands[-1] == ["exec", project.instance_name, "--",
+                            "/usr/local/sbin/sandboxsh-agent-init"]
     assert not any(command[0] in ("start", "stop", "delete") for command in commands)
 
 

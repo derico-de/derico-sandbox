@@ -1072,6 +1072,34 @@ else
 fi
 """
 
+    def sync_agent_init(self, config: ProjectConfig) -> None:
+        """Re-run the guest agent-init on an existing VM.
+
+        Host skills and instructions are mounted read-only, but the symlinks
+        into each agent's skill directory are created by agent-init, which the
+        host only runs at instance creation. Re-running it on `up` links newly
+        added host skills without a `recreate`. Images too old to have the
+        script are skipped silently.
+        """
+        probe = self.command(
+            "exec",
+            config.instance_name,
+            "--",
+            "test",
+            "-x",
+            "/usr/local/sbin/sandboxsh-agent-init",
+            check=False,
+        )
+        if probe.returncode != 0:
+            return
+        self.command(
+            "exec",
+            config.instance_name,
+            "--",
+            "/usr/local/sbin/sandboxsh-agent-init",
+            timeout=CONTROL_TIMEOUT,
+        )
+
     def _configure_git(self, instance: str) -> None:
         for key in ("user.name", "user.email", "init.defaultBranch", "pull.rebase"):
             result = self.runner.run(["git", "config", "--global", "--get", key], check=False)

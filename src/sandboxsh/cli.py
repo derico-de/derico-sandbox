@@ -296,6 +296,8 @@ def _up(context: Context, *, enter_shell: bool) -> None:
         context.incus.start(config)
         context.incus.pin_allowlist(policy, instance=config.instance_name)
         context.incus.sync_secrets(config)
+        # Link newly added host skills/instructions into the running VM.
+        context.incus.sync_agent_init(config)
         for target in attached:
             context.incus.wait_for_mount(config.instance_name, target)
             click.echo(f"mounted: {target}", err=True)

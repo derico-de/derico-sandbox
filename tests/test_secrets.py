@@ -473,6 +473,27 @@ def test_sync_secrets_uses_a_suffixed_gitlab_token_name(tmp_path: Path) -> None:
     assert_bash_ok(script)
 
 
+def test_sync_agent_init_reruns_only_when_the_guest_script_exists(tmp_path: Path) -> None:
+    incus, runner = make_incus(tmp_path, [], {})
+    config = load_config(tmp_path / ".sandboxsh.json")
+
+    # Guest has the script: probe succeeds (default Result), then agent-init runs.
+    incus.sync_agent_init(config)
+    ops = runner.matching("exec", config.instance_name, "--")
+    assert ops == [
+        ["exec", config.instance_name, "--", "test", "-x", "/usr/local/sbin/sandboxsh-agent-init"],
+        ["exec", config.instance_name, "--", "/usr/local/sbin/sandboxsh-agent-init"],
+    ]
+
+    # Ancient image without the script: probe fails, nothing else runs.
+    runner2 = KeyedRunner()
+    runner2.respond("exec", config.instance_name, "--", "test", "-x", returncode=1)
+    Incus(runner2).sync_agent_init(config)
+    assert runner2.matching("exec") == [
+        ["exec", config.instance_name, "--", "test", "-x", "/usr/local/sbin/sandboxsh-agent-init"]
+    ]
+
+
 def test_sync_secrets_prunes_and_removes_wrappers_when_undeclared(tmp_path: Path) -> None:
     incus, runner = make_incus(tmp_path, [], {})
     config = load_config(tmp_path / ".sandboxsh.json")
