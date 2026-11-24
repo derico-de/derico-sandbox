@@ -700,6 +700,35 @@ def test_a_new_image_seeds_its_added_packages(tmp_path: Path) -> None:
     assert (target / ".sandboxsh-seed").read_text() == "image-2\n"
 
 
+def test_new_seed_preserves_existing_package_links(tmp_path: Path) -> None:
+    seed = make_seed(tmp_path)
+    target = tmp_path / "agent-creds" / "pi"
+    seed_modules = seed / "agent" / "npm" / "node_modules"
+    modules = target / "agent" / "npm" / "node_modules"
+    (target / "agent").mkdir(parents=True)
+    (target / ".sandboxsh-seed").write_text("image-1\n")
+
+    for package in ("pi-subagents", "pi-impeccable", "sideshow"):
+        (seed_modules / package).mkdir(parents=True)
+        (seed_modules / package / "package.json").write_text('{"version":"image"}\n')
+        installed = modules / ".pnpm" / package
+        installed.mkdir(parents=True)
+        (installed / "package.json").write_text('{"version":"installed"}\n')
+        (modules / package).symlink_to(Path(".pnpm") / package)
+
+    (seed_modules / "new-package").mkdir()
+    (seed_modules / "new-package" / "package.json").write_text("{}\n")
+
+    result = run_seed(tmp_path, seed, target, "image-2")
+
+    assert result.returncode == 0, result.stderr
+    for package in ("pi-subagents", "pi-impeccable", "sideshow"):
+        assert (modules / package).readlink() == Path(".pnpm") / package
+        assert (modules / package / "package.json").read_text() == '{"version":"installed"}\n'
+    assert (modules / "new-package" / "package.json").read_text() == "{}\n"
+    assert (target / ".sandboxsh-seed").read_text() == "image-2\n"
+
+
 def run_seed_with_failing_cp(
     tmp_path: Path, seed: Path, target: Path, errors: str
 ) -> "subprocess.CompletedProcess[str]":
@@ -739,16 +768,21 @@ def test_a_sandbox_losing_the_race_to_another_sandbox_still_boots(tmp_path: Path
     assert (target / ".sandboxsh-seed").read_text() == "image-1\n"
 
 
-def test_a_seeding_failure_that_is_not_a_race_fails_the_boot(tmp_path: Path) -> None:
+def test_a_copy_error_fails_seeding_even_with_a_benign_collision(tmp_path: Path) -> None:
     seed = make_seed(tmp_path)
     target = tmp_path / "agent-creds" / "pi"
     target.mkdir(parents=True)
+    write_error = "cp: error writing '/agent-creds/pi/./a': No space left on device\n"
 
     result = run_seed_with_failing_cp(
-        tmp_path, seed, target, "cp: error writing '/agent-creds/pi/./a': No space left on device\n"
+        tmp_path,
+        seed,
+        target,
+        "cp: cannot overwrite non-directory '/agent-creds/pi/./link' "
+        "with directory '/opt/sandboxsh/agent-seed/pi/./link'\n" + write_error,
     )
 
     assert result.returncode != 0
-    assert "No space left on device" in result.stderr
+    assert result.stderr == write_error
     # A volume that was not seeded must not be stamped as seeded.
     assert not (target / ".sandboxsh-seed").exists()

@@ -10,8 +10,9 @@ HOME_DEV=/home/dev
 # the caller takes does not help: flock on that mount stays inside this VM,
 # so two sandboxes starting at once both copy. The loser then sees
 # "File exists" for entries cp had just found missing, which used to abort
-# the whole boot. That race is benign -- the other run writes the same seed --
-# so only report errors that are something else.
+# the whole boot. That race is benign because both runs write the same seed.
+# GNU cp also reports a directory/non-directory collision despite --update=none.
+# Keep the existing entry, such as a pnpm symlink in place of an image directory.
 seed_agent_state() {
     seed="$1"
     target="$2"
@@ -23,8 +24,8 @@ seed_agent_state() {
     if [ "$(cat "$stamp" 2>/dev/null || true)" = "$seed_id" ]; then
         return 0
     fi
-    unexpected="$(cp -a --update=none "$seed/." "$target/" 2>&1 >/dev/null |
-        grep -v ': File exists$' || true)"
+    unexpected="$(LC_ALL=C cp -a --update=none "$seed/." "$target/" 2>&1 >/dev/null |
+        grep -Ev ': File exists$|^cp: cannot overwrite non-directory .+ with directory .+$' || true)"
     if [ -n "$unexpected" ]; then
         printf '%s\n' "$unexpected" >&2
         return 1

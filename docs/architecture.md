@@ -181,8 +181,9 @@ home bind mount. `sandboxsh-agent-init` uses `flock` while creating and seeding
 agent directories, but that lock stays inside one VM: the guest kernel does not
 carry it to the host, so two sandboxes can seed the volume at the same time.
 Seeding is therefore idempotent and stamped -- the image's agent packages are
-copied once per image build, and a file already on the volume always wins.
-Home paths are symlinked after the volume is mounted.
+copied once per image build, and existing entries take priority. For example,
+if pnpm has replaced a package directory with a symlink, seeding leaves that
+symlink in place. Home paths are symlinked after the volume is mounted.
 
 Remote-pi is an exception to shared agent state. Its `~/.pi/remote` directory is
 bind-mounted from `/home/dev/.local/state/sandboxsh/remote-pi` on each VM's root
