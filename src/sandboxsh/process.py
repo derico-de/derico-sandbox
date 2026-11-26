@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import BinaryIO
 
 from .errors import CommandError, CommandTimeoutError
 
@@ -22,6 +23,7 @@ class Runner:
         command: Sequence[str],
         *,
         input_text: str | None = None,
+        stdin: BinaryIO | None = None,
         check: bool = True,
         capture: bool = True,
         env: Mapping[str, str] | None = None,
@@ -32,6 +34,7 @@ class Runner:
             completed = subprocess.run(
                 args,
                 input=input_text,
+                stdin=stdin,
                 text=True,
                 capture_output=capture,
                 check=False,

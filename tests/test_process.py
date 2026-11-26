@@ -28,6 +28,16 @@ def test_runner_passes_timeout_to_subprocess(monkeypatch) -> None:
     assert options["timeout"] == 30
 
 
+def test_runner_streams_binary_stdin(tmp_path) -> None:
+    archive = tmp_path / "images.tar"
+    payload = b"\x00\xff\x01\r\n"
+    archive.write_bytes(payload)
+    command = [sys.executable, "-c", "import sys; print(sys.stdin.buffer.read().hex())"]
+
+    with archive.open("rb") as stream:
+        assert Runner().run(command, stdin=stream).stdout.strip() == payload.hex()
+
+
 def test_long_running_commands_have_no_implicit_timeout(monkeypatch) -> None:
     options = {}
 

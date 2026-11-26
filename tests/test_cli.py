@@ -251,6 +251,76 @@ def test_up_waits_for_recovering_agent_before_pinning_allowlist(
     assert not any(command[0] in ("start", "stop", "delete") for command in commands)
 
 
+@pytest.mark.parametrize("scenario", ("loaded", "bad archive", "missing", "cancelled", "plain"))
+def test_recreate_can_seed_docker_without_guest_network(
+    tmp_path: Path, monkeypatch, scenario: str
+) -> None:
+    from sandboxsh.errors import CommandError
+    from sandboxsh.security import AclPolicy
+
+    path = tmp_path / ".sandboxsh.json"
+    path.write_text(json.dumps({"name": "demo", "dirs": ["."]}))
+    project = load_config(path)
+    archive = tmp_path / "docker images.tar"
+    payload = b"docker archive bytes\x00\xff"
+    if scenario != "missing":
+        archive.write_bytes(payload)
+    events = []
+
+    class ArchiveRunner:
+        def run(self, command, **kwargs):
+            assert list(command) == [
+                "incus", "--force-local", "--project", f"user-{os.getuid()}",
+                "exec", project.instance_name, "--mode=non-interactive", "--",
+                "docker", "image", "load",
+            ]
+            assert kwargs["stdin"].read() == payload
+            events.append("load")
+            if scenario == "bad archive":
+                raise CommandError(list(command), 1, "invalid image archive")
+            return Result("Loaded image: demo:web\n", "", 0)
+
+    def create(self, config):
+        events.append("create with firewall")
+        return AclPolicy({"egress": []}, {}, ())
+
+    monkeypatch.setattr("sandboxsh.cli.Runner", ArchiveRunner)
+    monkeypatch.setattr("sandboxsh.cli._verify_and_approve", lambda *args: None)
+    monkeypatch.setattr("sandboxsh.cli._prime_sudo", lambda *args: None)
+    monkeypatch.setattr("sandboxsh.cli._publish_and_report", lambda *args: events.append("publish"))
+    monkeypatch.setattr(Incus, "exists", lambda *args: "destroy" not in events)
+    monkeypatch.setattr(Incus, "destroy", lambda *args: events.append("destroy"))
+    monkeypatch.setattr(Incus, "create_instance", create)
+    monkeypatch.setattr(Incus, "configure_remote_pi", lambda *args: None)
+
+    args = ["--config", str(path), "recreate", "--no-shell"]
+    if scenario != "cancelled":
+        args.append("--yes")
+    if scenario != "plain":
+        args.extend(("--docker-archive", str(archive)))
+    result = CliRunner().invoke(cli, args, input="n\n" if scenario == "cancelled" else None)
+
+    if scenario == "missing":
+        assert result.exit_code == 2, result.output
+        assert "does not exist" in result.output
+        assert events == []
+    elif scenario == "cancelled":
+        assert result.exit_code == 1, result.output
+        assert "recreate cancelled" in result.output
+        assert events == []
+    elif scenario == "bad archive":
+        assert result.exit_code == 1, result.output
+        assert "invalid image archive" in result.output
+        assert events == ["destroy", "create with firewall", "load"]
+    else:
+        assert result.exit_code == 0, result.output
+        expected = ["destroy", "create with firewall"]
+        if scenario == "loaded":
+            assert "Loaded image: demo:web" in result.output
+            expected.append("load")
+        assert events == [*expected, "publish"]
+
+
 def test_guest_shell_keeps_pnpm_store_off_host_mount(tmp_path: Path) -> None:
     path = tmp_path / ".sandboxsh.json"
     path.write_text(json.dumps({"name": "demo", "dirs": ["."]}))

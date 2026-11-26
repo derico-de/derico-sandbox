@@ -138,6 +138,34 @@ pi
 vibe
 ```
 
+### Preload Docker images without opening the box firewall
+
+Build or pull the images on a trusted host or in CI, then export them with
+`docker image save`. Include every image the stack needs, using the same tags
+and architecture as the Compose project and box. For example, on the host:
+
+```bash
+# Use a reviewed build context, not unreviewed changes from a writable box.
+docker build -t acme-web:latest ./web
+docker pull postgres:17
+docker image save -o /path/outside/the/checkout/acme-images.tar acme-web:latest postgres:17
+sandboxsh recreate --no-shell --docker-archive /path/outside/the/checkout/acme-images.tar
+```
+
+`recreate` streams the archive through the Incus agent after the VM is created
+with its usual firewall, before entering a shell or publishing ports. It does
+not run Docker builds on the host or read image sources from `.sandboxsh.json`.
+In the box, use `docker compose up -d --no-build --pull never` to use the
+preloaded images instead of contacting a registry.
+
+**Back up VM-local data before recreating.** An image archive does not contain
+Docker volumes, such as a PostgreSQL database. To load an image into the
+current running box without deleting its disk, run this on the host:
+
+```bash
+sandboxsh exec -- docker image load < /path/outside/the/checkout/acme-images.tar
+```
+
 ### Mistral Large 4 in Pi
 
 Pi includes **Mistral Large 4** through its native Mistral provider, with

@@ -10,6 +10,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import quote, urlencode
 
 import click
@@ -160,6 +161,7 @@ class Incus:
         self,
         *args: str,
         input_text: str | None = None,
+        stdin: BinaryIO | None = None,
         check: bool = True,
         capture: bool = True,
         timeout: float | None = None,
@@ -169,6 +171,7 @@ class Incus:
         return self.runner.run(
             ["incus", "--force-local", "--project", self.project, *args],
             input_text=input_text,
+            stdin=stdin,
             check=check,
             capture=capture,
             env=self.environment,
@@ -1297,6 +1300,19 @@ fi
             config.workdir,
             *command,
         ]
+
+    def load_docker_archive(self, config: ProjectConfig, archive: BinaryIO) -> str:
+        """Stream prebuilt images to Docker in the guest over the Incus agent."""
+        return self.command(
+            "exec",
+            config.instance_name,
+            "--mode=non-interactive",
+            "--",
+            "docker",
+            "image",
+            "load",
+            stdin=archive,
+        ).stdout
 
     def build_image(
         self,

@@ -4,8 +4,10 @@ import json
 import os
 import shutil
 import sys
+from contextlib import nullcontext
 from functools import wraps
 from pathlib import Path
+from typing import BinaryIO
 
 import click
 
@@ -279,7 +281,9 @@ def _withdraw(context: Context, config: ProjectConfig) -> None:
         click.echo(f"Published ports were not withdrawn: {exc}", err=True)
 
 
-def _up(context: Context, *, enter_shell: bool) -> None:
+def _up(
+    context: Context, *, enter_shell: bool, docker_archive: BinaryIO | None = None
+) -> None:
     config = context.config()
     # Fail closed before any VM work when a declared secret is not stored yet.
     require_secrets(config.secrets, context.runner)
@@ -312,6 +316,11 @@ def _up(context: Context, *, enter_shell: bool) -> None:
             f"Created VM with {len(policy.document['egress'])} host-enforced egress rules.",
             err=True,
         )
+    if docker_archive is not None:
+        click.echo("Loading Docker images into the VM...", err=True)
+        output = context.incus.load_docker_archive(config, docker_archive)
+        if output:
+            click.echo(output.rstrip(), err=True)
     context.incus.configure_remote_pi(config)
     # After start, because the proxy targets the address the VM just leased.
     _publish_and_report(context, config)
@@ -414,20 +423,36 @@ def destroy_command(context: Context, yes: bool) -> None:
 @cli.command("recreate")
 @click.option("-y", "--yes", is_flag=True, help="Do not prompt.")
 @click.option("--no-shell", is_flag=True, help="Recreate without entering a shell.")
+@click.option(
+    "--docker-archive",
+    type=click.Path(exists=True, dir_okay=False, readable=True, path_type=Path),
+    metavar="FILE",
+    help="Load prebuilt images from a docker image save archive without network access.",
+)
 @click.pass_obj
 @handled
-def recreate_command(context: Context, yes: bool, no_shell: bool) -> None:
+def recreate_command(
+    context: Context, yes: bool, no_shell: bool, docker_archive: Path | None
+) -> None:
     """Replace the VM from the golden image, preserving host files/shared agent creds."""
     config = context.config()
     _verify_and_approve(context, config)
-    if context.incus.exists(config.instance_name):
-        if not yes and not click.confirm(
-            "Delete the VM-local disk and project credentials, then recreate?", default=False
-        ):
-            raise SandboxshError("recreate cancelled")
-        _prime_sudo(context, "replace this project's VM and network ACL")
-        context.incus.destroy(config)
-    _up(context, enter_shell=not no_shell)
+    exists = context.incus.exists(config.instance_name)
+    if exists and not yes and not click.confirm(
+        "Delete the VM-local disk and project credentials, then recreate?", default=False
+    ):
+        raise SandboxshError("recreate cancelled")
+    if docker_archive is not None and not docker_archive.is_file():
+        raise click.BadParameter("must be a regular file", param_hint="--docker-archive")
+    try:
+        archive = docker_archive.open("rb") if docker_archive is not None else nullcontext()
+    except OSError as exc:
+        raise click.FileError(str(docker_archive), hint=exc.strerror) from exc
+    with archive as source:
+        if exists:
+            _prime_sudo(context, "replace this project's VM and network ACL")
+            context.incus.destroy(config)
+        _up(context, enter_shell=not no_shell, docker_archive=source)
 
 
 @cli.command("status")
