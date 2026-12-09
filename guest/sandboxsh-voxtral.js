@@ -19,7 +19,7 @@ export default function (pi) {
             const path = resolve(ctx.cwd, filename);
             const file = await stat(path).catch(() => undefined);
             if (!file?.isFile() || !file.size) {
-                ctx.ui.notify("Choose a non-empty local audio file inside the sandbox.", "error");
+                ctx.ui.notify("Choose a non-empty audio file accessible to this Pi session.", "error");
                 return;
             }
             const apiKey = await ctx.modelRegistry.getApiKeyForProvider("mistral");
@@ -33,7 +33,7 @@ export default function (pi) {
                 const body = new FormData();
                 body.set("model", model);
                 body.set("file", await openAsBlob(path), basename(path));
-                // Keep the audio and credential on the sandbox's allowlisted EU endpoint.
+                // Send the audio and credential only to Mistral's EU endpoint.
                 const response = await fetch(endpoint, {
                     method: "POST",
                     headers: { Authorization: `Bearer ${apiKey}` },

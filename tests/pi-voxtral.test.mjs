@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import registerVoxtral from "../guest/sandboxsh-voxtral.js";
 
 async function setup(t, apiKey = "test-key") {
@@ -85,4 +87,23 @@ test("does not replace the editor when Mistral detects no speech", async (t) => 
     await transcribe();
     assert.deepEqual(editor, []);
     assert.match(notices[0][0], /No speech/);
+});
+
+test("host install creates or refreshes the extension in the configured Pi agent directory", async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), "sandboxsh-voxtral-install-"));
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    const agentDir = join(cwd, "Pi agent");
+    const installer = fileURLToPath(new URL("../install-pi-voxtral.sh", import.meta.url));
+    const expected = await readFile(new URL("../guest/sandboxsh-voxtral.js", import.meta.url), "utf8");
+    const installed = join(agentDir, "extensions", "sandboxsh-voxtral.js");
+    const install = () => execFileSync(installer, { cwd, env: { ...process.env, PI_CODING_AGENT_DIR: agentDir } });
+    install();
+    assert.equal(await readFile(installed, "utf8"), expected);
+
+    const unrelated = join(agentDir, "extensions", "personal.js");
+    await writeFile(unrelated, "// keep me\n");
+    await writeFile(installed, "// outdated copy\n");
+    install();
+    assert.equal(await readFile(installed, "utf8"), expected);
+    assert.equal(await readFile(unrelated, "utf8"), "// keep me\n");
 });
