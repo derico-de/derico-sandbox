@@ -363,6 +363,8 @@ configure_pi_gpt_system() {
         "$extensions/gpt-system-indicator.ts"
 }
 configure_pi_gpt_system "$HOME_DEV/.pi/agent/extensions" /opt/sandboxsh/pi
+install -m 0644 -o dev -g dev /opt/sandboxsh/pi/sandboxsh-voxtral.js \
+    "$HOME_DEV/.pi/agent/extensions/"
 
 # Use Pi's own registry, including models.json, to resolve exact model keys and
 # context sizes. This command only writes settings; it never makes a model call.

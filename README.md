@@ -216,6 +216,35 @@ cd /home/maik/derico-sandbox && sandboxsh refresh-firewall
 
 Then restart Pi. The extension only loads for Pi started inside this repo.
 
+### Voxtral transcription in Pi
+
+After signing in with `/login mistral` or setting `MISTRAL_API_KEY`, run this
+inside Pi in a sandbox:
+
+```text
+/transcribe recordings/meeting.wav
+```
+
+The path is relative to Pi's working directory, or absolute inside the sandbox.
+The command uploads that file to `api.eu.mistral.ai` and drafts the transcript
+in Pi's editor for you to review. It does not submit the draft. It uses
+[`voxtral-small-transcribe-3-0`](https://docs.mistral.ai/models/voxtral-small-transcribe-3-0),
+which transcribes audio files and is not a chat model in `/model`.
+
+New sandboxes get the extension after you rebuild the golden image with
+`sandboxsh image build`. To add it to a running sandbox without recreating it,
+run these commands from this checkout, targeting the sandbox's config:
+
+```bash
+sandboxsh exec -- mkdir -p /home/dev/.pi/agent/extensions
+sandboxsh exec -- dd of=/home/dev/.pi/agent/extensions/sandboxsh-voxtral.js status=none \
+    < guest/sandboxsh-voxtral.js
+```
+
+Use `sandboxsh --config /path/to/.sandboxsh.json exec -- ...` to target a different
+project. In shared mode, one install covers all sandboxes using that agent volume.
+Run `/reload` or restart Pi after installing.
+
 ### Vibe models and updates
 
 The image installs Mistral Vibe 3.0.4 or newer. In Vibe, use `/model` to
@@ -955,6 +984,7 @@ python -m venv .venv
 pip install -e '.[test]'
 pytest
 ruff check .
+node --test tests/pi-voxtral.test.mjs
 ```
 
 Host integration checks:

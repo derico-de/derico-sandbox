@@ -59,6 +59,7 @@ def write_guest(root: Path, bodies: dict[str, str] | None = None) -> Path:
     (guest / "remote-pi-init.sh").write_text("#!/usr/bin/env bash\necho remote\n")
     (guest / "gpt-system-indicator.js").write_text("export default function () {}\n")
     (guest / "gpt-system-prompt.md").write_text("# GPT profile\n")
+    (guest / "sandboxsh-voxtral.js").write_text("export default function () {}\n")
     return guest
 
 
@@ -173,6 +174,7 @@ def test_stages_load_in_numeric_order_with_declared_inputs(tmp_path: Path) -> No
         "remote-pi-init.sh",
         "gpt-system-indicator.js",
         "gpt-system-prompt.md",
+        "sandboxsh-voxtral.js",
     )
 
 
@@ -461,6 +463,7 @@ def test_a_stage_runs_under_the_acl_with_pins_and_is_committed_by_stamp_then_ren
         f"{worker}/root/remote-pi-init.sh",
         f"{worker}/root/gpt-system-indicator.js",
         f"{worker}/root/gpt-system-prompt.md",
+        f"{worker}/root/sandboxsh-voxtral.js",
     ]
     assert exec_ops[-1][2:] == ["--", "sync"]
     stop = ops.index(["stop", worker, "--force"])
@@ -892,8 +895,10 @@ def test_status_reports_the_published_key_and_the_first_stage_to_rebuild(tmp_pat
 # -- manifest and helpers ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("filename", ["gpt-system-indicator.js", "gpt-system-prompt.md"])
-def test_editing_gpt_profile_invalidates_only_finalize(tmp_path: Path, filename: str) -> None:
+@pytest.mark.parametrize(
+    "filename", ["gpt-system-indicator.js", "gpt-system-prompt.md", "sandboxsh-voxtral.js"]
+)
+def test_editing_pi_resources_invalidates_only_finalize(tmp_path: Path, filename: str) -> None:
     harness = Harness(tmp_path)
     before = harness.keys()
 
