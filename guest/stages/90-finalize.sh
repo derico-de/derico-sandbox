@@ -12,7 +12,6 @@ done
 # bypass this (Docker membership makes guest root part of the threat model), but
 # it prevents routine autonomous pushes and accidental publication.
 install -d -m 0755 /etc/git-hooks
-install -m 0755 /root/pre-commit.py /etc/git-hooks/pre-commit
 cat > /etc/git-hooks/pre-push <<'HOOK'
 #!/usr/bin/env bash
 [ "${SANDBOXSH_ALLOW_PUSH:-0}" = "1" ] && exit 0
@@ -82,6 +81,9 @@ install -m 0755 /root/remote-pi-init.sh /usr/local/sbin/sandboxsh-remote-pi-init
 install -d -m 0755 /opt/sandboxsh/pi
 install -m 0644 /root/gpt-system-indicator.js /root/gpt-system-prompt.md /opt/sandboxsh/pi/
 install -m 0644 /root/sandboxsh-voxtral.js /opt/sandboxsh/pi/
+install -d -m 0755 /opt/sandboxsh/comments
+install -m 0755 /root/inline-comments.py /root/inline-comments-init.sh /opt/sandboxsh/comments/
+install -m 0644 /root/sandboxsh-inline-comments.js /opt/sandboxsh/comments/
 
 # Remove transient builder state. These remove package and shell residue from
 # the golden image; cloud-init performs its own clean below.

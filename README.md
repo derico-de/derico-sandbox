@@ -807,7 +807,7 @@ The build installs:
 - the sideshow CLI, so any agent can publish to a visual surface (see below)
 - the `unslop` and `bro` writing skills from pstack, linked into every
   agent's skill directory (see *Skills in the image*)
-- a default [Git pre-commit check for inline comments](#inline-comment-check)
+- an [inline comment check for Pi and Claude Code](#inline-comment-check)
 - a default git pre-push hook that requires `SANDBOXSH_ALLOW_PUSH=1`
 - Claude Code's default auto-compaction and full model context window (including
   1M-token models); legacy sandboxsh compaction overrides are removed at boot in
@@ -855,24 +855,26 @@ sandboxsh recreate
 
 ### Inline comment check
 
-Inside a sandbox, `git commit` rejects added or modified lines where a comment
-shares a line with code, unless **the comment itself** contains an `http://` or
-`https://` URL. For example, `x = 1  # why` fails and
-`x = 1  # see https://example.org/issue/42` passes. Standalone comments and
-unchanged lines are allowed. The hook checks the Git index, not unstaged edits,
-and reports each offending file and line. Run `git hook run pre-commit` to
-check staged changes without committing.
+Pi's `tool_call` extension and Claude Code's `PreToolUse` hook reject writes
+and edits that introduce comments sharing a line with code, unless the comment
+itself contains an HTTP(S) URL. For example, `x = 1  # why` fails and
+`x = 1  # see https://example.org/issue/42` passes. Both agents see the file
+and line before writing. Standalone comments and unchanged lines are allowed.
+No staging or Git repository is required for these checks.
 
-This applies to Pi, other agents, and manual commits. The hook uses Pygments
-lexers selected by filename or common script shebangs. It skips unrecognized
-types, Markdown, reStructuredText, plain text, binary files and symlinks.
-As with the push guard, this is a Git default, not a security boundary:
-a repository overriding `core.hooksPath` can bypass it.
+In Git worktrees, Pi (`before_agent_start` / `agent_before_settle`) and Claude
+Code (`UserPromptSubmit` / `Stop`) also compare the working tree with its state
+at the start of the request. This catches shell-generated changes, including
+untracked, non-ignored files and commits made during the request. The agent gets
+one follow-up to correct violations. This does not undo edits or block commits.
+The checker stores the repository root, starting revision and fingerprints of
+pre-existing violations under `~/.cache/sandboxsh/comments`, not file contents.
 
-After updating the host CLI, `sandboxsh up`, `agent`, `shell`, or `exec`
-installs or refreshes `/etc/git-hooks/pre-commit` in each VM you enter, even
-on older images. No recreation is needed. A custom hook already at that path
-is left intact with a warning.
+Both harnesses use the same local Pygments checker. It recognizes files by name
+or common script shebangs and skips unknown types, Markdown, reStructuredText,
+plain text and binary files. After updating the host CLI, enter each VM with
+`sandboxsh up`, `agent`, `shell`, or `exec`. No recreation is needed. Use
+`/reload` in an open Pi session and restart Claude Code to load the hooks.
 
 ### Incremental builds
 

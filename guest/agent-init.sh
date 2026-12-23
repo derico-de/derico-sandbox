@@ -423,6 +423,7 @@ printf '%s' "$existing" | jq --arg statusline "$statusline" '
     | .statusLine //= {"type":"command","command":$statusline}' > "$tmp"
 install -m 0600 -o dev -g dev "$tmp" "$settings"
 rm -f "$tmp"
+runuser -u dev -- /opt/sandboxsh/comments/inline-comments-init.sh
 
 # Chrome DevTools MCP gives Claude Code a real browser to drive and inspect.
 # Chrome runs headless because the VM has no display, and each server gets an

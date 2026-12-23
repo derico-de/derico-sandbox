@@ -162,7 +162,7 @@ def test_shell_and_exec_wait_for_agent_before_entering(
     monkeypatch.setattr(Incus, "verify_host_access", lambda self: self.project)
     monkeypatch.setattr(Incus, "instance_status", lambda self, instance: "Running")
     monkeypatch.setattr(Incus, "wait_for_agent", wait)
-    monkeypatch.setattr(Incus, "sync_pre_commit", lambda *args: calls.append("hook"))
+    monkeypatch.setattr(Incus, "sync_comment_check", lambda *args: calls.append("hook"))
 
     result = CliRunner().invoke(cli, ["--config", str(path), *arguments])
 
@@ -247,7 +247,7 @@ def test_up_waits_for_recovering_agent_before_pinning_allowlist(
                             "/usr/local/sbin/sandboxsh-agent-init"]
     assert commands[-2] == ["exec", project.instance_name, "--",
                             "/usr/local/sbin/sandboxsh-agent-init"]
-    assert "/etc/git-hooks/pre-commit" in commands[-1][-1]
+    assert "inline-comments-init.sh" in commands[-1]
     assert not any(command[0] in ("start", "stop", "delete") for command in commands)
 
 
@@ -291,7 +291,7 @@ def test_recreate_can_seed_docker_without_guest_network(
     monkeypatch.setattr(Incus, "exists", lambda *args: "destroy" not in events)
     monkeypatch.setattr(Incus, "destroy", lambda *args: events.append("destroy"))
     monkeypatch.setattr(Incus, "create_instance", create)
-    monkeypatch.setattr(Incus, "sync_pre_commit", lambda *args: events.append("hook"))
+    monkeypatch.setattr(Incus, "sync_comment_check", lambda *args: events.append("hook"))
     monkeypatch.setattr(Incus, "configure_remote_pi", lambda *args: None)
 
     args = ["--config", str(path), "recreate", "--no-shell"]

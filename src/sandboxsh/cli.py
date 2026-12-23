@@ -282,7 +282,7 @@ def _withdraw(context: Context, config: ProjectConfig) -> None:
 
 
 def _prepare_session(context: Context, config: ProjectConfig) -> None:
-    context.incus.sync_pre_commit(config)
+    context.incus.sync_comment_check(config)
     context.incus.configure_remote_pi(config)
 
 

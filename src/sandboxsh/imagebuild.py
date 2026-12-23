@@ -45,10 +45,15 @@ STAGES_PROPERTY = "user.sandboxsh.stages"
 DISK_PROPERTY = "user.sandboxsh.disk"
 
 # Guest helpers installed by the finalize stage; their content is part of its key.
+COMMENT_CHECK_FILES = (
+    "inline-comments.py",
+    "inline-comments-init.sh",
+    "sandboxsh-inline-comments.js",
+)
 HELPER_FILES = (
     "agent-init.sh",
     "instance-init.sh",
-    "pre-commit.py",
+    *COMMENT_CHECK_FILES,
     "remote-pi-init.sh",
     "gpt-system-indicator.js",
     "gpt-system-prompt.md",
