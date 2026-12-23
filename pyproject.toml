@@ -13,7 +13,7 @@ authors = [{ name = "sandboxsh contributors" }]
 dependencies = ["click>=8.1,<9"]
 
 [project.optional-dependencies]
-test = ["pytest>=8", "ruff>=0.6"]
+test = ["pygments>=2.18", "pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
 sandboxsh = "sandboxsh.cli:cli"

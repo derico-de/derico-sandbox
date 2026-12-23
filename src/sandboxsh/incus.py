@@ -916,6 +916,35 @@ class Incus:
                 error.add_note(f"ACL cleanup also failed: {cleanup_error}")
             raise
 
+    def sync_pre_commit(self, config: ProjectConfig) -> None:
+        """Refresh the managed hook even on VMs created from an older image."""
+        from .imagebuild import packaged_guest_dir
+
+        result = self.command(
+            "exec",
+            config.instance_name,
+            "--",
+            "bash",
+            "-c",
+            """set -euo pipefail
+hook=/etc/git-hooks/pre-commit
+install -d -m 0755 /etc/git-hooks
+tmp=$(mktemp /etc/git-hooks/.pre-commit.XXXXXXXX)
+trap 'rm -f -- "$tmp"' EXIT
+cat > "$tmp"
+if [ -L "$hook" ] || { [ -e "$hook" ] && ! grep -qxF '# Managed by sandboxsh' "$hook"; }; then
+    echo "sandboxsh: leaving custom $hook in place; inline comment check not installed."
+elif ! [ -x "$hook" ] || ! cmp -s "$tmp" "$hook"; then
+    chmod 0755 "$tmp"
+    mv -fT "$tmp" "$hook"
+fi
+""",
+            input_text=(packaged_guest_dir() / "pre-commit.py").read_text(),
+            timeout=CONTROL_TIMEOUT,
+        )
+        if result.stdout:
+            click.echo(result.stdout.rstrip(), err=True)
+
     def configure_remote_pi(self, config: ProjectConfig) -> None:
         gateway = load_gateway()
         if gateway is None:

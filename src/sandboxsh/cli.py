@@ -281,6 +281,11 @@ def _withdraw(context: Context, config: ProjectConfig) -> None:
         click.echo(f"Published ports were not withdrawn: {exc}", err=True)
 
 
+def _prepare_session(context: Context, config: ProjectConfig) -> None:
+    context.incus.sync_pre_commit(config)
+    context.incus.configure_remote_pi(config)
+
+
 def _up(
     context: Context, *, enter_shell: bool, docker_archive: BinaryIO | None = None
 ) -> None:
@@ -321,7 +326,7 @@ def _up(
         output = context.incus.load_docker_archive(config, docker_archive)
         if output:
             click.echo(output.rstrip(), err=True)
-    context.incus.configure_remote_pi(config)
+    _prepare_session(context, config)
     # After start, because the proxy targets the address the VM just leased.
     _publish_and_report(context, config)
     if enter_shell:
@@ -347,7 +352,7 @@ def shell_command(context: Context) -> None:
     if context.incus.instance_status(config.instance_name) != "Running":
         raise SandboxshError("VM is not running; use `sandboxsh up`")
     context.incus.wait_for_agent(config.instance_name)
-    context.incus.configure_remote_pi(config)
+    _prepare_session(context, config)
     context.runner.exec(context.incus.shell_argv(config), env=context.incus.environment)
 
 
@@ -362,7 +367,7 @@ def exec_command(context: Context, command: tuple[str, ...]) -> None:
     if context.incus.instance_status(config.instance_name) != "Running":
         raise SandboxshError("VM is not running; use `sandboxsh up`")
     context.incus.wait_for_agent(config.instance_name)
-    context.incus.configure_remote_pi(config)
+    _prepare_session(context, config)
     context.runner.exec(
         context.incus.exec_argv(config, command),
         env=context.incus.exec_environment(command),

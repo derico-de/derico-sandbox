@@ -12,6 +12,7 @@ done
 # bypass this (Docker membership makes guest root part of the threat model), but
 # it prevents routine autonomous pushes and accidental publication.
 install -d -m 0755 /etc/git-hooks
+install -m 0755 /root/pre-commit.py /etc/git-hooks/pre-commit
 cat > /etc/git-hooks/pre-push <<'HOOK'
 #!/usr/bin/env bash
 [ "${SANDBOXSH_ALLOW_PUSH:-0}" = "1" ] && exit 0

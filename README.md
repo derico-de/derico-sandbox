@@ -807,6 +807,7 @@ The build installs:
 - the sideshow CLI, so any agent can publish to a visual surface (see below)
 - the `unslop` and `bro` writing skills from pstack, linked into every
   agent's skill directory (see *Skills in the image*)
+- a default [Git pre-commit check for inline comments](#inline-comment-check)
 - a default git pre-push hook that requires `SANDBOXSH_ALLOW_PUSH=1`
 - Claude Code's default auto-compaction and full model context window (including
   1M-token models); legacy sandboxsh compaction overrides are removed at boot in
@@ -851,6 +852,27 @@ are unchanged until you recreate them):
 sandboxsh image build
 sandboxsh recreate
 ```
+
+### Inline comment check
+
+Inside a sandbox, `git commit` rejects added or modified lines where a comment
+shares a line with code, unless **the comment itself** contains an `http://` or
+`https://` URL. For example, `x = 1  # why` fails and
+`x = 1  # see https://example.org/issue/42` passes. Standalone comments and
+unchanged lines are allowed. The hook checks the Git index, not unstaged edits,
+and reports each offending file and line. Run `git hook run pre-commit` to
+check staged changes without committing.
+
+This applies to Pi, other agents, and manual commits. The hook uses Pygments
+lexers selected by filename or common script shebangs. It skips unrecognized
+types, Markdown, reStructuredText, plain text, binary files and symlinks.
+As with the push guard, this is a Git default, not a security boundary:
+a repository overriding `core.hooksPath` can bypass it.
+
+After updating the host CLI, `sandboxsh up`, `agent`, `shell`, or `exec`
+installs or refreshes `/etc/git-hooks/pre-commit` in each VM you enter, even
+on older images. No recreation is needed. A custom hook already at that path
+is left intact with a warning.
 
 ### Incremental builds
 

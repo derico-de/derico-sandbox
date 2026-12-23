@@ -162,11 +162,12 @@ def test_shell_and_exec_wait_for_agent_before_entering(
     monkeypatch.setattr(Incus, "verify_host_access", lambda self: self.project)
     monkeypatch.setattr(Incus, "instance_status", lambda self, instance: "Running")
     monkeypatch.setattr(Incus, "wait_for_agent", wait)
+    monkeypatch.setattr(Incus, "sync_pre_commit", lambda *args: calls.append("hook"))
 
     result = CliRunner().invoke(cli, ["--config", str(path), *arguments])
 
     assert result.exit_code == (0 if ready else 1), result.output
-    assert calls == (["wait", "exec"] if ready else ["wait"])
+    assert calls == (["wait", "hook", "exec"] if ready else ["wait"])
     if not ready:
         assert "timed out waiting for the Incus agent" in result.output
 
@@ -241,13 +242,12 @@ def test_up_waits_for_recovering_agent_before_pinning_allowlist(
 
     assert result.exit_code == 0, result.output
     assert "Waiting for the Incus agent" in result.output
-    # list + agent probe x2 + allowlist pin + secrets convergence exec
-    # + agent-init probe + agent-init re-run for new host skills
-    assert len(commands) == 7
-    assert commands[-2] == ["exec", project.instance_name, "--", "test", "-x",
+    assert len(commands) == 8
+    assert commands[-3] == ["exec", project.instance_name, "--", "test", "-x",
                             "/usr/local/sbin/sandboxsh-agent-init"]
-    assert commands[-1] == ["exec", project.instance_name, "--",
+    assert commands[-2] == ["exec", project.instance_name, "--",
                             "/usr/local/sbin/sandboxsh-agent-init"]
+    assert "/etc/git-hooks/pre-commit" in commands[-1][-1]
     assert not any(command[0] in ("start", "stop", "delete") for command in commands)
 
 
@@ -291,6 +291,7 @@ def test_recreate_can_seed_docker_without_guest_network(
     monkeypatch.setattr(Incus, "exists", lambda *args: "destroy" not in events)
     monkeypatch.setattr(Incus, "destroy", lambda *args: events.append("destroy"))
     monkeypatch.setattr(Incus, "create_instance", create)
+    monkeypatch.setattr(Incus, "sync_pre_commit", lambda *args: events.append("hook"))
     monkeypatch.setattr(Incus, "configure_remote_pi", lambda *args: None)
 
     args = ["--config", str(path), "recreate", "--no-shell"]
@@ -318,7 +319,7 @@ def test_recreate_can_seed_docker_without_guest_network(
         if scenario == "loaded":
             assert "Loaded image: demo:web" in result.output
             expected.append("load")
-        assert events == [*expected, "publish"]
+        assert events == [*expected, "hook", "publish"]
 
 
 def test_guest_shell_keeps_pnpm_store_off_host_mount(tmp_path: Path) -> None:

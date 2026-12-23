@@ -48,6 +48,7 @@ DISK_PROPERTY = "user.sandboxsh.disk"
 HELPER_FILES = (
     "agent-init.sh",
     "instance-init.sh",
+    "pre-commit.py",
     "remote-pi-init.sh",
     "gpt-system-indicator.js",
     "gpt-system-prompt.md",

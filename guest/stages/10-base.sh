@@ -10,7 +10,7 @@ apt-get install -y --no-install-recommends \
     bash-completion build-essential ca-certificates curl fd-find git gnupg iproute2 jq \
     less libcairo2 libffi-dev libgdk-pixbuf-2.0-0 libldap2-dev libpango-1.0-0 \
     libpangocairo-1.0-0 libsasl2-dev locales neovim openssh-client \
-    postgresql-client procps python3 python3-dev python3-pip python3-venv ripgrep \
+    postgresql-client procps python3 python3-dev python3-pip python3-pygments python3-venv ripgrep \
     rsync shared-mime-info sudo systemd-timesyncd tig tree unzip vim wget
 rm -rf /var/lib/apt/lists/*
 apt-get clean
