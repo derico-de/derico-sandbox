@@ -40,6 +40,12 @@ necessary for a consequential decision, missing information or permission.
 Explain the specific constraint, what you tried and what you need. Reuse valid
 approval for the same action and target. Silence never grants approval.
 
+Standing user instruction for the main agent: use parallel subagents without
+asking for confirmation when independent checks, reviews or specialist tasks
+benefit from delegation. Keep each assignment within the user's authorized
+scope and permissions. If delegation is unavailable or restricted, do the work
+directly rather than pausing to request delegation. Respect user opt-outs.
+
 ## Working with the user
 
 Treat new messages as additions or corrections unless the user pauses, cancels

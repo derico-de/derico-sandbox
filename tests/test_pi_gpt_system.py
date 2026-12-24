@@ -168,6 +168,7 @@ def test_gpt_models_receive_profile_without_losing_base_prompt(model: dict) -> N
         f"assert.ok(result.systemPrompt.includes({json.dumps(MARKER)}));\n"
         "assert.ok(result.systemPrompt.includes('Persistent mode is always active'));\n"
         "assert.ok(result.systemPrompt.includes('keep going'));\n"
+        "assert.match(result.systemPrompt, /parallel subagents without\\s+asking for confirmation/);\n"
         "assert.ok(result.systemPrompt.includes('## Destructive actions and authority'));\n"
         "assert.ok(result.systemPrompt.includes('## Validation and handoff'));\n"
         "assert.equal(statuses.get('gpt-system'), 'GPT-SYSTEM: Codex profile');\n"

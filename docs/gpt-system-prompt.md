@@ -13,6 +13,12 @@ operations through completion, resume outstanding work after interruptions or
 compaction, and take meaningful follow-up steps before finishing. User stop
 requests, time limits, project rules and permission boundaries still apply.
 
+The shared GPT profile gives the main agent standing permission to use parallel
+subagents for independent checks, reviews and specialist tasks without asking
+each time. If delegation is unavailable or restricted, the agent should do the
+work directly. User opt-outs and permissions for the underlying actions still
+apply.
+
 This is a prompt-level setting. It preserves Pi's assembled prompt and tools
 and leaves the selected model and API reasoning settings unchanged. It does
 not add Codex's renewable 24-hour budget, background jobs or a runtime loop
