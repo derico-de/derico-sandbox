@@ -6,13 +6,17 @@ name, including provider-qualified IDs, custom deployments named GPT, and Codex
 model IDs. Other model families keep their normal prompt. Switching models
 updates the gate on the next user turn and clears the status for non-GPT models.
 
-The profile keeps Pi's assembled prompt, tool instructions, and project rules.
-It covers Codex's practical corrections around task completion, scope and
-authority, dirty worktrees, tool use, destructive actions, reviews, validation,
-and concise handoffs. This is a shared, Pi-adapted profile, not a byte-for-byte
-copy or a claim to reproduce every model-specific Codex runtime instruction.
-Codex-only tools, approval policies, and context-management protocols are not
-installed or advertised. It does not change API reasoning settings.
+**Persistent mode is always active** in the shared GPT profile. Pi appends the
+GPT-6.3 Astra persistence guidance on every GPT turn, including in print mode,
+without a mode switch or a particular thinking level. The agent should follow
+operations through completion, resume outstanding work after interruptions or
+compaction, and take meaningful follow-up steps before finishing. User stop
+requests, time limits, project rules and permission boundaries still apply.
+
+This is a prompt-level setting. It preserves Pi's assembled prompt and tools
+and leaves the selected model and API reasoning settings unchanged. It does
+not add Codex's renewable 24-hour budget, background jobs or a runtime loop
+that can restart a stopped turn.
 
 The status is `GPT-SYSTEM: Codex profile` in interactive Pi. No banner is printed
 to stdout, so print, JSON, and RPC modes remain usable. Reading a skill manually
@@ -76,12 +80,12 @@ models, using their unchanged thresholds.
 
 ## Sources and refresh policy
 
-Adapted from OpenAI's public Codex repository at commit
-`0c02887a0c4d09a99eb8e078aa12ff3edc9eb331`:
-
-- [Model catalog, including GPT-5.6 operating instructions](https://github.com/openai/codex/blob/0c02887a0c4d09a99eb8e078aa12ff3edc9eb331/codex-rs/models-manager/models.json)
-- [GPT-5.2 Codex prompt](https://github.com/openai/codex/blob/0c02887a0c4d09a99eb8e078aa12ff3edc9eb331/codex-rs/core/gpt-5.2-codex_prompt.md)
-- [Generic Codex prompt](https://github.com/openai/codex/blob/0c02887a0c4d09a99eb8e078aa12ff3edc9eb331/codex-rs/models-manager/prompt.md)
+Adapted from the `gpt-6.3-astra` entry in
+[OpenAI's Codex model catalog at `6d81c1ff93`](https://github.com/openai/codex/blob/6d81c1ff938eb52a6984cbe0e7f5de7938a2c6c2/codex-rs/models-manager/models.json).
+Under `model_messages`, compare `instructions_template`, `persistent_instructions`
+and `persistent_turn_budget.instructions`. Always include the persistence
+behavior when refreshing the profile, even if upstream makes it optional.
+Keep Pi's own tool, permission and context handling.
 
 OpenAI Codex is Apache-2.0 licensed. The local profile paraphrases and adapts its
 working guidance. Refresh deliberately: compare the upstream instructions,

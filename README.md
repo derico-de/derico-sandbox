@@ -823,9 +823,9 @@ The build installs:
 - Pi auto-compaction enabled with per-GPT-model thresholds of 260,000 tokens
   (smaller contexts compact earlier); these overrides do not affect other model families.
   Applied at boot; see [host setup and refresh](docs/gpt-system-prompt.md#gpt-auto-compaction).
-- a Codex-derived GPT system profile for Pi, automatically appended for GPT
-  models in both shared and project-local state. Other model families are
-  unchanged; see [host installation and prompt sources](docs/gpt-system-prompt.md).
+- a Pi system profile based on GPT-6.3 Astra's Codex instructions, with
+  persistence always on for GPT models in both shared and project-local state.
+  Other model families are unchanged. See [host installation and prompt sources](docs/gpt-system-prompt.md).
 
 Pi package identifiers still use Pi's `npm:<package>` source syntax, but the
 configured `npmCommand` is `pnpm`, so registry lookups and installation are

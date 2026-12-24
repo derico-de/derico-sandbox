@@ -147,6 +147,9 @@ def test_pi_cli_can_configure_gpt_compaction_offline_without_credentials(tmp_pat
         {"id": "gpt-5.5"},
         {"id": "gpt-5.6-sol"},
         {"id": "gpt-6.1-sol"},
+        {"id": "gpt-6.3-astra", "provider": "openai"},
+        {"id": "openai/gpt-6.3-astra", "provider": "openrouter"},
+        {"id": "deployment", "name": "GPT-6.3 Astra"},
         {"id": "openai/gpt-5.6", "provider": "openrouter"},
         {"id": "azure:gpt-5.2"},
         {"id": "chatgpt-4o-latest"},
@@ -163,7 +166,8 @@ def test_gpt_models_receive_profile_without_losing_base_prompt(model: dict) -> N
         "const result = handlers.get('before_agent_start')(event, ctx);\n"
         "assert.ok(result.systemPrompt.startsWith(event.systemPrompt + '\\n\\n'));\n"
         f"assert.ok(result.systemPrompt.includes({json.dumps(MARKER)}));\n"
-        "assert.ok(result.systemPrompt.includes('## Autonomy, scope, and persistence'));\n"
+        "assert.ok(result.systemPrompt.includes('Persistent mode is always active'));\n"
+        "assert.ok(result.systemPrompt.includes('keep going'));\n"
         "assert.ok(result.systemPrompt.includes('## Destructive actions and authority'));\n"
         "assert.ok(result.systemPrompt.includes('## Validation and handoff'));\n"
         "assert.equal(statuses.get('gpt-system'), 'GPT-SYSTEM: Codex profile');\n"
@@ -217,11 +221,12 @@ def test_print_mode_injects_without_ui_or_stdout() -> None:
         GUEST / "gpt-system-indicator.js",
         """
 ctx.hasUI = false;
-ctx.model = { id: 'gpt-5.6' };
+ctx.model = { id: 'gpt-6.3-astra' };
 ctx.ui = { setStatus() { throw new Error('unexpected UI call'); } };
 handlers.get('session_start')({}, ctx);
 handlers.get('model_select')({ model: ctx.model }, ctx);
-assert.ok(handlers.get('before_agent_start')(event, ctx).systemPrompt);
+const result = handlers.get('before_agent_start')(event, ctx);
+assert.ok(result.systemPrompt.includes('Persistent mode is always active'));
 """,
     )
 
