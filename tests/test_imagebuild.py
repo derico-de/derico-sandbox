@@ -63,6 +63,7 @@ def write_guest(root: Path, bodies: dict[str, str] | None = None) -> Path:
     (guest / "gpt-system-indicator.js").write_text("export default function () {}\n")
     (guest / "gpt-system-prompt.md").write_text("# GPT profile\n")
     (guest / "sandboxsh-voxtral.js").write_text("export default function () {}\n")
+    (guest / "session-summary.js").write_text("export default function () {}\n")
     return guest
 
 
@@ -181,6 +182,7 @@ def test_stages_load_in_numeric_order_with_declared_inputs(tmp_path: Path) -> No
         "gpt-system-indicator.js",
         "gpt-system-prompt.md",
         "sandboxsh-voxtral.js",
+        "session-summary.js",
     )
 
 
@@ -473,6 +475,7 @@ def test_a_stage_runs_under_the_acl_with_pins_and_is_committed_by_stamp_then_ren
         f"{worker}/root/gpt-system-indicator.js",
         f"{worker}/root/gpt-system-prompt.md",
         f"{worker}/root/sandboxsh-voxtral.js",
+        f"{worker}/root/session-summary.js",
     ]
     assert exec_ops[-1][2:] == ["--", "sync"]
     stop = ops.index(["stop", worker, "--force"])
@@ -905,7 +908,13 @@ def test_status_reports_the_published_key_and_the_first_stage_to_rebuild(tmp_pat
 
 
 @pytest.mark.parametrize(
-    "filename", ["gpt-system-indicator.js", "gpt-system-prompt.md", "sandboxsh-voxtral.js"]
+    "filename",
+    [
+        "gpt-system-indicator.js",
+        "gpt-system-prompt.md",
+        "sandboxsh-voxtral.js",
+        "session-summary.js",
+    ],
 )
 def test_editing_pi_resources_invalidates_only_finalize(tmp_path: Path, filename: str) -> None:
     harness = Harness(tmp_path)

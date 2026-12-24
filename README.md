@@ -216,6 +216,43 @@ cd /home/maik/derico-sandbox && sandboxsh refresh-firewall
 
 Then restart Pi. The extension only loads for Pi started inside this repo.
 
+### Sticky session titles in Pi
+
+Pi shows the current task on one line above the conversation. In fullscreen
+mode it stays there even when you scroll back. In regular mode it stays above
+live output; scrolling into the terminal's own history moves the entire screen.
+Use `/name My title` to pin your own wording instead.
+
+Run this once from the checkout on the **host** to enable it in every directory:
+
+```bash
+./install-pi-session-title.sh
+```
+
+The installer uses `PI_CODING_AGENT_DIR` or `~/.pi/agent`. It upgrades the old
+`extensions/session-summary.ts` footer, keeping a numbered backup if changed.
+Run `/reload` in open sessions.
+
+**Sandboxes** created after `sandboxsh image build` install the same extension
+at boot. For a running sandbox, run the installer inside it if this checkout is
+mounted there. Otherwise, from the host with the target project's config:
+
+```bash
+sandboxsh exec -- mkdir -p /home/dev/.pi/agent/extensions
+sandboxsh exec -- install --backup=numbered -m 0644 /dev/stdin \
+    /home/dev/.pi/agent/extensions/session-summary.ts < guest/session-summary.js
+```
+
+One install covers all sandboxes sharing the agent volume. Run `/reload` in
+open sessions there too.
+
+An unnamed session shows a short prompt excerpt immediately. For a new task,
+Pi makes a background request to the active chat model with the previous title
+and up to 2,000 characters of the new prompt. This can incur model usage. If
+unavailable, the excerpt stays visible. Titles are saved per branch; resuming
+or switching branches does not make another request. Print, JSON and RPC modes
+are unaffected.
+
 ### Voxtral transcription in Pi
 
 After signing in with `/login mistral` or setting `MISTRAL_API_KEY`, run this in Pi:
@@ -816,6 +853,7 @@ The build installs:
   usage, and five-hour/weekly plan-limit percentages), installed next to
   settings.json at boot; plan limits appear for Claude.ai subscribers after the
   first API response, and a statusLine you configure yourself is left alone
+- a [sticky Pi session title](#sticky-session-titles-in-pi) above the transcript
 - a Pi context status showing full estimated used/total token counts, such as
   `ctx 12,345/272,000 tokens`, alongside the default footer; `?` means usage is
   unknown after compaction until the next response. Installed at boot in both

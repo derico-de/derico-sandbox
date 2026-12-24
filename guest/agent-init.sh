@@ -365,6 +365,9 @@ configure_pi_gpt_system() {
 configure_pi_gpt_system "$HOME_DEV/.pi/agent/extensions" /opt/sandboxsh/pi
 install -m 0644 -o dev -g dev /opt/sandboxsh/pi/sandboxsh-voxtral.js \
     "$HOME_DEV/.pi/agent/extensions/"
+# Upgrade the legacy footer in place, keeping a backup only if the file changed.
+install -C --backup=numbered -m 0644 -o dev -g dev /opt/sandboxsh/pi/session-summary.js \
+    "$HOME_DEV/.pi/agent/extensions/session-summary.ts"
 
 # Use Pi's own registry, including models.json, to resolve exact model keys and
 # context sizes. This command only writes settings; it never makes a model call.

@@ -58,6 +58,7 @@ HELPER_FILES = (
     "gpt-system-indicator.js",
     "gpt-system-prompt.md",
     "sandboxsh-voxtral.js",
+    "session-summary.js",
 )
 FINALIZE_STAGE = "90-finalize"
 BUILD_RESOURCES = Resources(cpus=4, memory="8GiB", disk="30GiB")

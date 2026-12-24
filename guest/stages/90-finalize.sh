@@ -80,7 +80,7 @@ install -m 0755 /root/remote-pi-init.sh /usr/local/sbin/sandboxsh-remote-pi-init
 /usr/local/sbin/sandboxsh-remote-pi-init --install-service
 install -d -m 0755 /opt/sandboxsh/pi
 install -m 0644 /root/gpt-system-indicator.js /root/gpt-system-prompt.md /opt/sandboxsh/pi/
-install -m 0644 /root/sandboxsh-voxtral.js /opt/sandboxsh/pi/
+install -m 0644 /root/sandboxsh-voxtral.js /root/session-summary.js /opt/sandboxsh/pi/
 install -d -m 0755 /opt/sandboxsh/comments
 install -m 0755 /root/inline-comments.py /root/inline-comments-init.sh /opt/sandboxsh/comments/
 install -m 0644 /root/sandboxsh-inline-comments.js /opt/sandboxsh/comments/
