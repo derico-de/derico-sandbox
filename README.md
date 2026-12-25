@@ -166,18 +166,25 @@ current running box without deleting its disk, run this on the host:
 sandboxsh exec -- docker image load < /path/outside/the/checkout/acme-images.tar
 ```
 
-### Mistral Large 4 in Pi
+### Mistral 5 and Large 4 in Pi
 
-Pi includes **Mistral Large 4** through its native Mistral provider, with
-streaming, tool calls, image input, and a 1,048,576-token context. In Pi, run
-`/login mistral` with your Mistral API key, then `/model mistral/mistral-large-4`.
-Alternatively, export `MISTRAL_API_KEY` before starting Pi. Vibe sign-in is
-separate; Pi does not read Vibe credentials.
+Run `/login mistral` with your Mistral API key, or export `MISTRAL_API_KEY`
+before starting Pi. Vibe sign-in is separate. Choose a model in Pi:
 
-At boot, sandboxsh defaults this model to `high` thinking and reserves 262,144
-context tokens for output before compaction. Existing per-model tuning and your
-startup model are preserved. If you have a nonempty model-cycling list, this
-model is added to it. Boot also sets the native provider's `baseUrl` in
+| Model | Command | Output tokens reserved before compaction |
+|---|---|---:|
+| Mistral 5 Flash | `/model mistral/mistral-5-flash` | 256,000 |
+| Mistral 5 Nano | `/model mistral/mistral-5-nano` | 256,000 |
+| Mistral Large 4 | `/model mistral/mistral-large-4` | 262,144 |
+
+All three support streaming, tool calls, image input, and a 1,048,576-token
+context through Pi's native Mistral provider. Pi 1.11.0 bundles both Mistral 5
+models. If they're missing in an older sandbox, run `pi update --models` in
+the shell and reopen `/model`. If needed, run `pi update` and restart Pi.
+
+At boot, sandboxsh defaults these models to `high` thinking and adds them to
+nonempty model-cycling lists. Your startup model and explicit per-model settings
+are preserved. Boot also sets the native provider's `baseUrl` in
 `~/.pi/agent/models.json` to **`https://api.eu.mistral.ai`**, preserving
 credentials, other providers, and model tuning. Pi's native client appends
 `/v1/chat/completions` itself; including `/v1` in its base URL would duplicate
@@ -192,7 +199,7 @@ predates the EU entry self-heal at boot: `agent-init.sh` aliases
 served from those same IPs), because guest DNS often returns only AAAA for the
 EU name.
 
-#### Mistral Large 4 in Pi on the host
+#### Mistral in Pi on the host
 
 The host's egress proxy blocks `*.mistral.ai`, so a host-side Pi fails every
 Mistral call with `fetch failed` (boxes are unaffected: their NIC ACL allows

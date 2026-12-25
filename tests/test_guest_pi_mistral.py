@@ -7,7 +7,11 @@ from pathlib import Path
 import pytest
 
 AGENT_INIT = Path(__file__).parents[1] / "guest" / "agent-init.sh"
-MODEL = "mistral/mistral-large-4"
+RESERVES = {
+    "mistral/mistral-large-4": 262144,
+    "mistral/mistral-5-flash": 256000,
+    "mistral/mistral-5-nano": 256000,
+}
 pytestmark = pytest.mark.skipif(shutil.which("jq") is None, reason="jq is required in the guest")
 
 
@@ -26,7 +30,9 @@ def configure(settings: Path, function: str = "configure_pi_mistral") -> None:
 
 
 @pytest.mark.parametrize("state_dir", ["shared/pi/agent", "home/.pi/agent"])
-@pytest.mark.parametrize("enabled", [None, [], ["openai/*"], [MODEL]])
+@pytest.mark.parametrize(
+    "enabled", [None, [], ["openai/*"], ["mistral/mistral-5-nano"], list(RESERVES)]
+)
 def test_native_mistral_defaults_preserve_startup_and_other_models(
     tmp_path: Path, state_dir: str, enabled: list[str] | None
 ) -> None:
@@ -55,10 +61,11 @@ def test_native_mistral_defaults_preserve_startup_and_other_models(
     configure(settings)
 
     expected = json.loads(json.dumps(original))
-    expected["modelThinkingLevels"][MODEL] = "high"
-    expected["compaction"]["modelOverrides"][MODEL] = {"reserveTokens": 262144}
-    if enabled and MODEL not in enabled:
-        expected["enabledModels"].append(MODEL)
+    for model, reserve in RESERVES.items():
+        expected["modelThinkingLevels"][model] = "high"
+        expected["compaction"]["modelOverrides"][model] = {"reserveTokens": reserve}
+        if enabled and model not in enabled:
+            expected["enabledModels"].append(model)
     assert json.loads(settings.read_text()) == expected
     assert settings.read_bytes() == first
     assert credentials.read_bytes() == original_credentials
@@ -69,8 +76,13 @@ def test_native_mistral_defaults_preserve_startup_and_other_models(
 def test_explicit_mistral_tuning_is_preserved(tmp_path: Path) -> None:
     settings = tmp_path / "settings.json"
     original = {
-        "modelThinkingLevels": {MODEL: "low"},
-        "compaction": {"modelOverrides": {MODEL: {"reserveTokens": 0, "keepRecentTokens": 5000}}},
+        "enabledModels": [f"{model}:low" for model in RESERVES],
+        "modelThinkingLevels": {model: "low" for model in RESERVES},
+        "compaction": {
+            "modelOverrides": {
+                model: {"reserveTokens": 0, "keepRecentTokens": 5000} for model in RESERVES
+            }
+        },
     }
     settings.write_text(json.dumps(original))
 
@@ -87,8 +99,9 @@ def test_missing_model_settings_are_initialized(tmp_path: Path, content: str) ->
     configure(settings)
 
     data = json.loads(settings.read_text())
-    assert data["modelThinkingLevels"][MODEL] == "high"
-    assert data["compaction"]["modelOverrides"][MODEL]["reserveTokens"] == 262144
+    for model, reserve in RESERVES.items():
+        assert data["modelThinkingLevels"][model] == "high"
+        assert data["compaction"]["modelOverrides"][model]["reserveTokens"] == reserve
     assert "enabledModels" not in data
     assert "defaultModel" not in data
     assert "defaultProvider" not in data
@@ -120,7 +133,7 @@ def test_shared_settings_symlink_is_preserved(tmp_path: Path) -> None:
     configure(settings)
 
     assert settings.is_symlink()
-    assert json.loads(target.read_text())["modelThinkingLevels"][MODEL] == "high"
+    assert json.loads(target.read_text())["modelThinkingLevels"] == dict.fromkeys(RESERVES, "high")
 
 
 @pytest.mark.parametrize("state_dir", ["shared/pi/agent", "home/.pi/agent"])
@@ -215,13 +228,18 @@ def test_eu_endpoint_preserves_openai_compatible_provider(tmp_path: Path) -> Non
     )
 
 
-def test_native_pi_requests_eu_v1_without_duplicate_path(tmp_path: Path) -> None:
+@pytest.mark.parametrize("model_key,reserve", RESERVES.items())
+def test_native_pi_requests_eu_v1_without_duplicate_path(
+    tmp_path: Path, model_key: str, reserve: int
+) -> None:
     agent_dir = Path(os.environ.get("PI_CODING_AGENT_DIR", Path.home() / ".pi/agent"))
     version_file = agent_dir / "install/current-version"
     if shutil.which("node") is None or not version_file.is_file():
         pytest.skip("Managed Pi and Node.js are required")
     pi_ai = (
-        agent_dir / "install/releases" / version_file.read_text().strip()
+        agent_dir
+        / "install/releases"
+        / version_file.read_text().strip()
         / "node_modules/@earendil-works/pi-ai/dist"
     )
     models = tmp_path / "models.json"
@@ -229,21 +247,30 @@ def test_native_pi_requests_eu_v1_without_duplicate_path(tmp_path: Path) -> None
     base_url = json.loads(models.read_text())["providers"]["mistral"]["baseUrl"]
     native_api = json.dumps((pi_ai / "api/mistral-conversations.js").as_uri())
     catalog = json.dumps((pi_ai / "providers/mistral.models.js").as_uri())
+    model_id = model_key.split("/", 1)[1]
     result = subprocess.run(
         ["node", "--input-type=module"],
-        input=(
-            'import assert from "node:assert/strict";\n'
-            f"import {{ stream }} from {native_api};\n"
-            f"import {{ MISTRAL_MODELS }} from {catalog};\n"
-            'const model = {...MISTRAL_MODELS["mistral-large-4"], '
-            f'provider: "mistral", baseUrl: {json.dumps(base_url)}}};\n'
-            "let requestUrl;\n"
-            "await stream(model, {messages: []}, {apiKey: 'test-key', fetch: async (url) => {\n"
-            "  requestUrl = String(url);\n"
-            "  return new Response('test response', {status: 401});\n"
-            "}}).result();\n"
-            "assert.equal(requestUrl, 'https://api.eu.mistral.ai/v1/chat/completions');\n"
-        ),
+        input=f"""
+            import assert from "node:assert/strict";
+            import {{ streamSimple }} from {native_api};
+            import {{ MISTRAL_MODELS }} from {catalog};
+            const id = {json.dumps(model_id)};
+            const model = {{...MISTRAL_MODELS[id], baseUrl: {json.dumps(base_url)}}};
+            assert.equal(model.api, "mistral-conversations");
+            assert.equal(model.maxTokens, {reserve});
+            let requestUrl, body;
+            await streamSimple(model, {{messages: []}}, {{
+                apiKey: "test-key", reasoning: "high",
+                fetch: async (url, init) => {{
+                    requestUrl = String(url);
+                    body = JSON.parse(init.body);
+                    return new Response("test response", {{status: 401}});
+                }}
+            }}).result();
+            assert.equal(requestUrl, "https://api.eu.mistral.ai/v1/chat/completions");
+            assert.equal(body.model, id);
+            assert.equal(body.reasoning_effort, "high");
+        """,
         capture_output=True,
         text=True,
         timeout=20,

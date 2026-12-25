@@ -167,12 +167,19 @@ configure_pi_mistral() {
     [ -f "$pi_settings" ] || return 0
     jq empty "$pi_settings" >/dev/null 2>&1 || return 0
     pi_tmp="$(mktemp)"
-    jq --arg model 'mistral/mistral-large-4' '
-        .modelThinkingLevels[$model] //= "high"
-        | .compaction.modelOverrides[$model].reserveTokens //= 262144
-        | if (.enabledModels | type) == "array" and (.enabledModels | length) > 0
-            and (.enabledModels | index($model)) == null
-          then .enabledModels += [$model] else . end' "$pi_settings" > "$pi_tmp"
+    # Reserve each model's maximum output before compaction.
+    jq '
+        {
+            "mistral/mistral-large-4": 262144,
+            "mistral/mistral-5-flash": 256000,
+            "mistral/mistral-5-nano": 256000
+        } as $reserves
+        | reduce ($reserves | keys_unsorted[]) as $model (.;
+            .modelThinkingLevels[$model] //= "high"
+            | .compaction.modelOverrides[$model].reserveTokens //= $reserves[$model]
+            | if (.enabledModels | type) == "array" and (.enabledModels | length) > 0
+                and all(.enabledModels[] | strings; split(":")[0] != $model)
+              then .enabledModels += [$model] else . end)' "$pi_settings" > "$pi_tmp"
     install -m 0600 -o dev -g dev "$pi_tmp" "$pi_settings"
     rm -f "$pi_tmp"
 }

@@ -87,6 +87,11 @@ mkdir -p "$HOME/.pi/agent"
 cat > "$HOME/.pi/agent/settings.json" <<PI_SETTINGS
 {"npmCommand":["pnpm"]}
 PI_SETTINGS
+# Check the bundled catalog without credentials or a network refresh.
+mistral_models="$(MISTRAL_API_KEY=offline-check pi --offline --no-extensions --list-models mistral)"
+for model in mistral-5-flash mistral-5-nano; do
+    grep -E "^mistral[[:space:]]+$model[[:space:]]" <<< "$mistral_models"
+done
 # pnpm 12 refuses an install whose dependencies carry unreviewed build scripts,
 # and the extensions below pull in esbuild and protobufjs. npm, which pi would
 # use by default, runs such scripts unasked; keep that for the extension tree
