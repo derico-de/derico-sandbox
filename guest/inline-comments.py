@@ -25,6 +25,12 @@ except ImportError:
     sys.exit(2 if json.load(sys.stdin).get("hook_event_name") == "PreToolUse" else 1)
 
 URL = re.compile(r"\bhttps?://[\w\[]", re.IGNORECASE)
+# These lexers also report markers inside values, e.g. "use = egg:waitress#main".
+SPACED_MARKERS = {
+    "INI": re.compile(r"\s[#;]"),
+    "Bash": re.compile(r"\s#"),
+    "Docker": re.compile(r"\s#"),
+}
 
 
 def tokens(lexer, source):
@@ -42,18 +48,34 @@ def tokens(lexer, source):
         yield Comment.Multiline, "".join(block)
 
 
+def comment_text(lexer, text, previous):
+    """Return the comment in a token, or "" if its marker belongs to a value.
+
+    INI, shell and Docker comments need whitespace before the marker. For
+    example, "#main # why" after "egg:waitress" contains only the comment "# why".
+    """
+    marker = SPACED_MARKERS.get(lexer.name)
+    if not marker or not previous.strip():
+        return text
+    match = marker.search(text)
+    return text[match.start() :] if match else ""
+
+
 def inline_comments(lexer, source):
     line = 1
     code = set()
     comments = set()
+    previous = ""
     for kind, text in tokens(lexer, source):
         if kind in Comment and kind not in Comment.Preproc and kind not in Comment.PreprocFile:
-            if not URL.search(text):
+            comment = comment_text(lexer, text, previous)
+            if comment and not URL.search(comment):
                 comments.add(line)
                 comments.add(line + text.rstrip("\n").count("\n"))
         elif text.strip():
             code.update(line + i for i, part in enumerate(text.split("\n")) if part.strip())
         line += text.count("\n")
+        previous = text[-1:] or previous
     return code & comments
 
 

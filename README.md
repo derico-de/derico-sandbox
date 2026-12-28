@@ -905,6 +905,8 @@ and edits that introduce comments sharing a line with code, unless the comment
 itself contains an HTTP(S) URL. For example, `x = 1  # why` fails and
 `x = 1  # see https://example.org/issue/42` passes. Both agents see the file
 and line before writing. Standalone comments and unchanged lines are allowed.
+In INI, shell and Dockerfiles, a marker without whitespace before it is part of
+the value, so `use = egg:waitress#main` passes.
 No staging or Git repository is required for these checks.
 
 In Git worktrees, Pi (`before_agent_start` / `agent_before_settle`) and Claude
