@@ -53,6 +53,9 @@ def hook(checker, event="PreToolUse", **fields):
         ("site.ini", "\nuse = egg:waitress#main # why\n"),
         ("run.sh", "\necho $name#main # why\n"),
         ("site.toml", "\nport = 8080# why\n"),
+        ("module.py", "\nimport os  # noqa: F401 why\n"),
+        ("module.py", "\nimport os  # noqa # why\n"),
+        ("module.py", "\nimport os  # why # noqa: F401\n"),
     ],
 )
 def test_claude_blocks_write_before_disk_change_without_git(checker, name, source):
@@ -78,6 +81,8 @@ def test_claude_blocks_write_before_disk_change_without_git(checker, name, sourc
         ("site.ini", "use = egg:waitress#main # see https://example.org\n"),
         ("run.sh", "echo $name#main ; echo done\n"),
         ("Dockerfile", "ENV APP=waitress#main\n"),
+        ("module.py", "import os  # noqa\nimport re  #noqa:F401\n"),
+        ("module.py", "from a import *  # NOQA: F403, E501\nimport b  # noqa: E402 PLC0415\n"),
     ],
 )
 def test_claude_allows_urls_standalone_comments_and_literals(checker, name, source):

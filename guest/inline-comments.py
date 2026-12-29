@@ -25,6 +25,8 @@ except ImportError:
     sys.exit(2 if json.load(sys.stdin).get("hook_event_name") == "PreToolUse" else 1)
 
 URL = re.compile(r"\bhttps?://[\w\[]", re.IGNORECASE)
+# Linters only honour noqa directives on the line they apply to. Added prose is still a comment.
+NOQA = re.compile(r"#\s*noqa(?::\s*[A-Z]+\d+(?:[,\s]+[A-Z]+\d+)*)?", re.IGNORECASE)
 # These lexers also report markers inside values, e.g. "use = egg:waitress#main".
 SPACED_MARKERS = {
     "INI": re.compile(r"\s[#;]"),
@@ -69,7 +71,8 @@ def inline_comments(lexer, source):
     for kind, text in tokens(lexer, source):
         if kind in Comment and kind not in Comment.Preproc and kind not in Comment.PreprocFile:
             comment = comment_text(lexer, text, previous)
-            if comment and not URL.search(comment):
+            allowed = URL.search(comment) or NOQA.fullmatch(comment.strip())
+            if comment and not allowed:
                 comments.add(line)
                 comments.add(line + text.rstrip("\n").count("\n"))
         elif text.strip():

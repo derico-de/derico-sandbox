@@ -907,6 +907,8 @@ itself contains an HTTP(S) URL. For example, `x = 1  # why` fails and
 and line before writing. Standalone comments and unchanged lines are allowed.
 In INI, shell and Dockerfiles, a marker without whitespace before it is part of
 the value, so `use = egg:waitress#main` passes.
+The lint directives `# noqa` and `# noqa: F401, E501` pass too, but not with
+added text, as in `# noqa: F401 why`.
 No staging or Git repository is required for these checks.
 
 In Git worktrees, Pi (`before_agent_start` / `agent_before_settle`) and Claude
