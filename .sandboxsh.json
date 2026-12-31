@@ -2,7 +2,9 @@
   "name": "derico-sandbox",
   "workdir": "/workspaces/derico-sandbox",
   "dirs": [
-    "."
+    ".",
+    {"path": "~/sandboxsh-shared-assets", "ro": true, "target": "/shared-assets"},
+    {"path": "~/sandboxsh-shared-assets/derico-sandbox", "target": "/shared-assets/derico-sandbox"}
   ],
   "ports": [
     18899
