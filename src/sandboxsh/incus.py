@@ -718,7 +718,16 @@ class Incus:
             # keeping IPv4 also stops the guest from stalling on CDN v6 edges when
             # the bridge has no working IPv6 egress.
             preferred = [address for address in usable if ":" not in address] or usable
-            entries.extend(f"{address} {host}" for address in preferred)
+            # Tailscale MagicDNS names are FQDNs like powerman.adal-gorgon.ts.net.
+            # Pin the short name (powerman) as an alias too, so guest tools can
+            # use the same short hostname they would use on the host.
+            aliases = [host]
+            if host.endswith(".ts.net"):
+                short = host.split(".", 1)[0]
+                if short and short != host:
+                    aliases.append(short)
+            for address in preferred:
+                entries.append(f"{address} {' '.join(aliases)}")
         document = "\n".join([PIN_BEGIN, *entries, PIN_END]) + "\n"
         script = (
             f"set -e; sed -i '/{PIN_BEGIN}/,/{PIN_END}/d' /etc/hosts; "

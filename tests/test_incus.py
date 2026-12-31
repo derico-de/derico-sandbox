@@ -296,6 +296,27 @@ def test_pin_allowlist_keeps_ipv6_only_endpoints() -> None:
     assert "2600::1 v6.example" in runner.commands[0][0][-1]
 
 
+def test_pin_allowlist_adds_short_name_alias_for_tailscale_magicdns() -> None:
+    runner = FakeRunner()
+    policy = AclPolicy(
+        document={},
+        resolutions={
+            "powerman.adal-gorgon.ts.net": ("100.102.34.89",),
+            "api.github.com": ("140.82.121.6",),
+        },
+        unresolved_defaults=(),
+    )
+
+    Incus(runner).pin_allowlist(policy, instance="ss-demo")
+
+    lines = runner.commands[0][0][-1].splitlines()
+    # The FQDN and its short name share one /etc/hosts line.
+    assert "100.102.34.89 powerman.adal-gorgon.ts.net powerman" in lines
+    # Non-tailnet hosts are not given a short-name alias.
+    assert "140.82.121.6 api.github.com" in lines
+    assert not any(" api " in line for line in lines)
+
+
 def test_unpin_allowlist_removes_only_the_managed_block() -> None:
     runner = FakeRunner()
 
