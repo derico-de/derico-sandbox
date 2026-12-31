@@ -792,6 +792,37 @@ read-only mounts mean the guest can use but never modify host skills. The
 mounts are captured when the VM is created, so run `sandboxsh recreate` after
 adding the first skill on a host that had none.
 
+### Share a handoff between sandboxes
+
+Run `./install-share-skills.sh` on the host to install `handoff2share` and
+`load-shared-asset` in `~/.agents/skills`. The writer uses the existing
+`~/.agents/skills/handoff/SKILL.md` for the summary and redaction rules.
+
+Each sandbox reads the whole share but writes only its own folder. For example,
+create `~/sandboxsh-shared-assets/acme` on the host and include these mounts in
+`acme`'s `.sandboxsh.json` alongside the existing `dirs` entries:
+
+```json
+{
+  "dirs": [
+    ".",
+    {"path": "~/sandboxsh-shared-assets", "ro": true, "target": "/shared-assets"},
+    {"path": "~/sandboxsh-shared-assets/acme", "target": "/shared-assets/acme"}
+  ]
+}
+```
+
+Use a different writable subfolder for each sandbox. Run `sandboxsh approve`
+for new external mounts, then `sandboxsh up` in each project to apply the
+mounts and link the skills. Reload the agent's skills before using them.
+
+- `handoff2share [focus]` saves one Markdown handoff in the writable mount.
+  If it cannot identify that mount, it warns and writes nothing.
+- `load-shared-asset [sandbox]` offers one entry per sandbox, ordered by the
+  modification time of its latest handoff. The newest is preselected. Pass a
+  sandbox name to skip the picker, for example `/skill:load-shared-asset acme`
+  in Pi or `/load-shared-asset acme` in Claude Code.
+
 ## Skills in the image
 
 Two skills ship with the golden image itself, so they are there on a host that
