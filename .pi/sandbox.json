@@ -12,7 +12,44 @@
     "allowRead": [
       "/home/maik/dotfiles/agent-config/.pi/agent/skills/gpt-system/SKILL.md",
       "/home/maik/dotfiles/agent-config/.pi/agent/extensions/gpt-system-indicator.ts",
-      "/home/maik/dotfiles/agent-config/.pi/agent/skills/gpt-system/prompt.md"
+      "/home/maik/dotfiles/agent-config/.pi/agent/skills/gpt-system/prompt.md",
+      "/home/maik/sandboxsh-shared-assets/derico-sandbox/handoff-2026-12-31-175828-plonecli-patch.md"
+    ],
+    "allowWrite": [
+      "/home/maik/sandboxsh-shared-assets/addon-gallery/.keep",
+      "/home/maik/sandboxsh-shared-assets/baby-log-book/.keep",
+      "/home/maik/sandboxsh-shared-assets/bdk-setup/.keep",
+      "/home/maik/sandboxsh-shared-assets/bpg-odoo/.keep",
+      "/home/maik/sandboxsh-shared-assets/contactsharing/.keep",
+      "/home/maik/sandboxsh-shared-assets/derico-sandbox/.keep",
+      "/home/maik/sandboxsh-shared-assets/fut/.keep",
+      "/home/maik/sandboxsh-shared-assets/gy6/.keep",
+      "/home/maik/sandboxsh-shared-assets/ha/.keep",
+      "/home/maik/sandboxsh-shared-assets/jyu-blicca/.keep",
+      "/home/maik/sandboxsh-shared-assets/ss-odoo-0c7eab90/.keep",
+      "/home/maik/sandboxsh-shared-assets/ss-odoo-abd3ebc3/.keep",
+      "/home/maik/sandboxsh-shared-assets/odoo-best-practices/.keep",
+      "/home/maik/sandboxsh-shared-assets/odoo-derstappen-ek/.keep",
+      "/home/maik/sandboxsh-shared-assets/odoo-playground/.keep",
+      "/home/maik/sandboxsh-shared-assets/odoo-setup/.keep",
+      "/home/maik/sandboxsh-shared-assets/office.derico.de/.keep",
+      "/home/maik/sandboxsh-shared-assets/office.derico.tech/.keep",
+      "/home/maik/sandboxsh-shared-assets/pagelet-playground/.keep",
+      "/home/maik/sandboxsh-shared-assets/plone.activitypub/.keep",
+      "/home/maik/sandboxsh-shared-assets/plone.gallery/.keep",
+      "/home/maik/sandboxsh-shared-assets/plone-restapi-shell/.keep",
+      "/home/maik/sandboxsh-shared-assets/plone-restapi-skills/.keep",
+      "/home/maik/sandboxsh-shared-assets/plone.securitytxt/.keep",
+      "/home/maik/sandboxsh-shared-assets/plonecli/.keep",
+      "/home/maik/sandboxsh-shared-assets/ss-podooro-39f8b531/.keep",
+      "/home/maik/sandboxsh-shared-assets/ss-podooro-9aa83680/.keep",
+      "/home/maik/sandboxsh-shared-assets/qwebplayground/.keep",
+      "/home/maik/sandboxsh-shared-assets/redmine-timeentries/.keep",
+      "/home/maik/sandboxsh-shared-assets/secootal/.keep",
+      "/home/maik/sandboxsh-shared-assets/tagung.plone.de/.keep",
+      "/home/maik/sandboxsh-shared-assets/teach-ro/.keep",
+      "/home/maik/sandboxsh-shared-assets/travelstream/.keep",
+      "/home/maik/sandboxsh-shared-assets/zfbk/.keep"
     ]
   }
 }
