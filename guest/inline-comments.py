@@ -7,10 +7,20 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from importlib.util import find_spec
 from itertools import islice
 from pathlib import Path
+
+WRITE_TOOLS = {"write", "edit", "Write", "Edit", "MultiEdit"}
+SHELL_TOOLS = {"bash", "Bash"}
+
+
+def is_gate(event):
+    """Whether a failure blocks the tool call. Shell calls are recorded, never blocked."""
+    return event["hook_event_name"] == "PreToolUse" and event.get("tool_name") not in SHELL_TOOLS
+
 
 if not find_spec("pygments") and os.geteuid() != 0:
     tools = Path.home() / ".local/share/uv/tools/pytest/lib"
@@ -22,7 +32,8 @@ try:
     from pygments.util import ClassNotFound, shebang_matches
 except ImportError:
     print("sandboxsh: inline comment check requires python3-pygments in this VM.", file=sys.stderr)
-    sys.exit(2 if json.load(sys.stdin).get("hook_event_name") == "PreToolUse" else 1)
+    sys.exit(2 if is_gate(json.load(sys.stdin)) else 1)
+
 
 URL = re.compile(r"\bhttps?://[\w\[]", re.IGNORECASE)
 # Linters only honour noqa directives on the line they apply to. Added prose is still a comment.
@@ -149,13 +160,65 @@ def proposed(tool, data, original):
     return original
 
 
+def written_path(event):
+    data = event["tool_input"]
+    name = data["path"].removeprefix("@") if event["tool_name"].islower() else data["file_path"]
+    return Path(name).expanduser()
+
+
+def state_file(event):
+    return Path.home() / ".cache/sandboxsh/comments" / digest(event["session_id"])
+
+
+def file_time(root):
+    """The current time as the checkout's disk sees it, which may be the host's clock."""
+    git_dir = Path(root, ".git")
+    with tempfile.TemporaryFile(dir=git_dir if git_dir.is_dir() else root) as probe:
+        return os.fstat(probe.fileno()).st_ctime_ns
+
+
+def record(event):
+    """Note what this session writes: the file of a write tool, the time span of a shell call."""
+    state = state_file(event)
+    if not state.exists():
+        return
+    if event["tool_name"] in WRITE_TOOLS:
+        entry = {"file": os.path.realpath(written_path(event))}
+    else:
+        root = json.loads(state.read_text())[0]
+        entry = {event["hook_event_name"]: event["tool_use_id"], "at": file_time(root)}
+    with state.with_suffix(".edits").open("a") as edits:
+        edits.write(json.dumps(entry) + "\n")
+
+
+def written_by_session(edits):
+    """Whether this session wrote a path, going by what `record` noted."""
+    files, started, spans = set(), {}, []
+    for line in edits.read_text().splitlines() if edits.exists() else ():
+        entry = json.loads(line)
+        if "file" in entry:
+            files.add(entry["file"])
+        elif "PreToolUse" in entry:
+            started[entry["PreToolUse"]] = entry["at"]
+        else:
+            # A call that another hook refused never ran, and has a start but no end.
+            call = entry.get("PostToolUse") or entry.get("PostToolUseFailure")
+            if call in started:
+                spans.append((started.pop(call), entry["at"]))
+
+    def written(path):
+        changed = path.stat().st_ctime_ns
+        return os.path.realpath(path) in files or any(a <= changed <= b for a, b in spans)
+
+    return written
+
+
 def check_tool(event):
     tool = event["tool_name"]
-    if tool not in {"write", "edit", "Write", "Edit", "MultiEdit"}:
+    if tool not in WRITE_TOOLS:
         return
     data = event["tool_input"]
-    name = data["path"].removeprefix("@") if tool.islower() else data["file_path"]
-    path = Path(name).expanduser()
+    path = written_path(event)
     if path.exists() and not path.is_file():
         raise ValueError("Not a regular file.")
     if path.suffix and not lexer_for(path, ""):
@@ -174,7 +237,7 @@ def git(*args):
     )
 
 
-def changed_files(base):
+def changed_files(base, wanted=lambda path: True):
     if base:
         tracked = git("diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", base, "--")
     else:
@@ -182,18 +245,22 @@ def changed_files(base):
     others = git("ls-files", "--others", "--exclude-standard", "-z")
     for name in sorted(set((tracked + others).split(b"\0")) - {b""}):
         path = Path(os.fsdecode(name))
-        if path.is_symlink() or not path.is_file():
+        if path.parts[0] == "var" or path.is_symlink() or not path.is_file():
             continue
         if path.suffix and not lexer_for(path, ""):
+            continue
+        if not wanted(path):
             continue
         yield path, path.read_text(encoding="utf-8-sig", errors="replace")
 
 
 def check_turn(event):
     """Catch shell-generated edits, even if committed before the agent finishes."""
-    state = Path.home() / ".cache/sandboxsh/comments" / digest(event["session_id"])
+    state = state_file(event)
+    edits = state.with_suffix(".edits")
     if event["hook_event_name"] == "UserPromptSubmit":
         state.unlink(missing_ok=True)
+        edits.unlink(missing_ok=True)
         try:
             root = os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\n"))
         except subprocess.CalledProcessError:
@@ -211,10 +278,12 @@ def check_turn(event):
     elif state.exists():
         root, base, dirty = json.loads(state.read_text())
         state.unlink()
+        written = written_by_session(edits)
+        edits.unlink(missing_ok=True)
         if event.get("stop_hook_active"):
             return
         os.chdir(root)
-        for path, text in changed_files(base):
+        for path, text in changed_files(base, written):
             previous = dirty.get(str(path))
             if previous is None and base:
                 try:
@@ -227,11 +296,19 @@ def check_turn(event):
 
 def main():
     event = json.load(sys.stdin)
-    gate = event["hook_event_name"] == "PreToolUse"
+    tool = event.get("tool_name")
+    gate = is_gate(event)
     try:
         os.chdir(event["cwd"])
+        if tool in SHELL_TOOLS:
+            record(event)
+            return
         errors = check_tool(event) if gate else check_turn(event)
         messages = list(islice(errors, 25))
+        # The content passed, so a failure to record it must not block the tool.
+        gate = gate and bool(messages)
+        if tool in WRITE_TOOLS and not messages:
+            record(event)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"sandboxsh: could not check inline comments: {error}", file=sys.stderr)
         sys.exit(2 if gate else 1)

@@ -12,6 +12,7 @@ async function check(ctx, hook_event_name, tool) {
         cwd: ctx.cwd,
         session_id: `pi:${ctx.sessionManager.getSessionId()}`,
         tool_name: tool?.toolName,
+        tool_use_id: tool?.toolCallId,
         tool_input: tool?.input,
     }));
     try {
@@ -26,9 +27,17 @@ async function check(ctx, hook_event_name, tool) {
 
 export default function (pi) {
     pi.on("tool_call", async (event, ctx) => {
+        if (event.toolName === "bash") {
+            await check(ctx, "PreToolUse", event);
+            return;
+        }
         if (event.toolName !== "write" && event.toolName !== "edit") return;
         const reason = await check(ctx, "PreToolUse", event);
         if (reason) return { block: true, reason };
+    });
+
+    pi.on("tool_result", async (event, ctx) => {
+        if (event.toolName === "bash") await check(ctx, "PostToolUse", event);
     });
 
     let pending = false;

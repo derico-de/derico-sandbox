@@ -21,10 +21,13 @@ tmp=$(mktemp "$(dirname "$settings")/.sandboxsh.XXXXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
 jq -e --arg command "$source_dir/inline-comments.py" '
     def register($event; $filter):
-        if any(.hooks[$event][]?.hooks[]?; .command == $command) then .
+        if any(.hooks[$event][]?; .matcher == $filter.matcher and any(.hooks[]?; .command == $command)) then .
         else .hooks[$event] += [$filter + {hooks: [{type: "command", command: $command, timeout: 30}]}]
         end;
     register("PreToolUse"; {matcher: "^(Write|Edit|MultiEdit)$"})
+    | register("PreToolUse"; {matcher: "^Bash$"})
+    | register("PostToolUse"; {matcher: "^Bash$"})
+    | register("PostToolUseFailure"; {matcher: "^Bash$"})
     | register("UserPromptSubmit"; {})
     | register("Stop"; {})
 ' <<< "$existing" > "$tmp"

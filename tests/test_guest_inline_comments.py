@@ -135,9 +135,13 @@ def test_stop_detects_new_shell_changes_without_flagging_dirty_or_committed_base
     git("commit", "-m", "existing")
     Path("dirty.py").write_text("x = 2 # unrelated\n")
     assert hook(checker, "UserPromptSubmit").returncode == 0
+    # The Stop check only inspects files this session wrote. Simulate the Bash
+    # call that modifies them so record() notes the time span.
+    assert hook(checker, "PreToolUse", tool_name="Bash", tool_use_id="call-1").returncode == 0
     path.write_text("x = 1 # legacy\ny = 2 # new\n")
     git("commit", "-am", "made during request")
     Path("new.js").write_text("var x; // new\n")
+    assert hook(checker, "PostToolUse", tool_name="Bash", tool_use_id="call-1").returncode == 0
     result = hook(checker, "Stop")
     assert result.returncode == 2
     assert "a.py:2:" in result.stderr and "new.js:1:" in result.stderr
@@ -163,6 +167,8 @@ const ctx = { cwd: process.cwd(), sessionManager: { getSessionId: () => 'test' }
 const {default: load} = await import(process.argv[1]);
 load({on: (name, callback) => handlers[name] = callback});
 const call = (toolName, input) => handlers.tool_call({toolName, input}, ctx);
+const bashCall = (toolCallId) => handlers.tool_call({toolName: 'bash', input: {}, toolCallId}, ctx);
+const bashResult = (toolCallId) => handlers.tool_result({toolName: 'bash', toolCallId}, ctx);
 await handlers.before_agent_start({}, ctx);
 assert.equal(await call('read', {}), undefined);
 assert.equal((await call('write', {path: 'x.js', content: 'a(); // no'})).block, true);
@@ -173,7 +179,10 @@ assert.equal(rejected.block, true);
 assert.match(rejected.reason, /demo.py:3:/);
 edits[1].newText = 'v = 4';
 assert.equal(await call('edit', {path: 'demo.py', edits}), undefined);
+// The settle check only inspects files written during recorded tool calls.
+await bashCall('call-1');
 writeFileSync('generated.py', 'x = 1 # no');
+await bashResult('call-1');
 const result = await handlers.agent_before_settle({entries: ['other']}, ctx);
 assert.equal(result.continue, true);
 assert.equal(result.entries[0], 'other');
@@ -235,6 +244,19 @@ def test_sync_installs_both_harnesses_idempotently_without_replacing_user_hooks(
     assert result["model"] == "custom"
     assert result["hooks"]["Stop"][0] == existing
     assert result["hooks"]["PreToolUse"][0]["matcher"] == "^(Write|Edit|MultiEdit)$"
-    for event in ("PreToolUse", "UserPromptSubmit", "Stop"):
+    # PreToolUse has separate groups per matcher; each must register the checker once.
+    for group in result["hooks"]["PreToolUse"]:
+        commands = [h["command"] for h in group["hooks"]]
+        assert commands.count(str(directory / CHECKER.name)) == 1
+    matchers = {g["matcher"] for g in result["hooks"]["PreToolUse"] if g.get("matcher")}
+    assert "^(Write|Edit|MultiEdit)$" in matchers
+    assert "^Bash$" in matchers
+    # Bash result hooks are registered once each.
+    for event in ("PostToolUse", "PostToolUseFailure"):
+        groups = [g for g in result["hooks"].get(event, []) if g.get("matcher") == "^Bash$"]
+        assert len(groups) == 1
+        commands = [h["command"] for h in groups[0]["hooks"]]
+        assert commands.count(str(directory / CHECKER.name)) == 1
+    for event in ("UserPromptSubmit", "Stop"):
         commands = [h["command"] for group in result["hooks"][event] for h in group["hooks"]]
         assert commands.count(str(directory / CHECKER.name)) == 1
