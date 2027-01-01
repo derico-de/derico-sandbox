@@ -167,6 +167,16 @@ def test_skills_from_the_host_and_the_image_are_linked_into_one_directory(
     assert (target_dir / "unslop" / "SKILL.md").read_text() == "---\nname: unslop\n---\n"
 
 
+def test_ui_demo_image_skill_is_linked_into_claude_and_pi(tmp_path: Path) -> None:
+    image = tmp_path / "image-skills"
+    skill = make_skill(image, "ecc", "ui-demo")
+
+    for relative_dir in (".claude/skills", ".agents/skills"):
+        target_dir = tmp_path / "home" / relative_dir
+        run_link_skills(tmp_path, [image], target_dir)
+        assert (target_dir / "ui-demo").readlink() == skill
+
+
 def test_a_skill_installed_inside_the_sandbox_keeps_priority(tmp_path: Path) -> None:
     image = tmp_path / "image-skills"
     make_skill(image, "pstack", "unslop")

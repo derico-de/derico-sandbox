@@ -40,6 +40,26 @@ for skill in unslop bro; do
     grep -qx "name: $skill" "/opt/sandboxsh/image-skills/pstack/$skill/SKILL.md"
 done
 
+# ECC's ui-demo records polished Playwright walkthroughs. Fetch it like the
+# pstack skills, but make it explicit-only in both Claude Code and Pi so the
+# model cannot start a recording without the user invoking the skill.
+install_ui_demo_skill() {
+    local url="$1"
+    local destination="$2"
+    install -d -m 0755 "$(dirname "$destination")"
+    curl -fsSL "$url" -o "$destination"
+    grep -qx "name: ui-demo" "$destination"
+    if grep -q '^disable-model-invocation:' "$destination"; then
+        sed -i 's/^disable-model-invocation:.*/disable-model-invocation: true/' "$destination"
+    else
+        sed -i '/^name: ui-demo$/a disable-model-invocation: true' "$destination"
+    fi
+    grep -qx "disable-model-invocation: true" "$destination"
+}
+install_ui_demo_skill \
+    https://raw.githubusercontent.com/affaan-m/ECC/main/skills/ui-demo/SKILL.md \
+    /opt/sandboxsh/image-skills/ecc/ui-demo/SKILL.md
+
 # glab (GitLab CLI), so boxes can drive GitLab through the glab-agent wrapper
 # that loads GITLAB_TOKEN only when glab runs. Releases are served from
 # gitlab.com, which the builder ACL allowlists like any source-control host.

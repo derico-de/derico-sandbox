@@ -825,20 +825,25 @@ mounts and link the skills. Reload the agent's skills before using them.
 
 ## Skills in the image
 
-Two skills ship with the golden image itself, so they are there on a host that
+Three skills ship with the golden image itself, so they are there on a host that
 keeps no skills directory at all:
 
 - `unslop` cuts the tells that mark text as model-written.
 - `bro` restates the previous message in plain language, without jargon.
+- `ui-demo` records polished UI demo videos with Playwright. It is user-callable
+  only: use `/ui-demo` in Claude Code or `/skill:ui-demo` in Pi. The model cannot
+  select it automatically in either agent.
 
-Both come from the [pstack plugin](https://github.com/cursor/plugins/tree/main/pstack)
-and are fetched at build time, so a rebuild picks up upstream edits. They live
-under `/opt/sandboxsh/image-skills` and are linked into `~/.claude/skills`,
-`~/.agents/skills`, and `~/.vibe/skills` at every boot by the same code that
-links host skills, host root first. A skill installed inside the sandbox wins,
-then a host skill of that name, then the image copy. Remove one for a single sandbox
-by deleting its symlink, or for good by dropping it from `guest/stages/50-agents.sh`
-and rebuilding.
+The first two come from the [pstack plugin](https://github.com/cursor/plugins/tree/main/pstack);
+`ui-demo` comes from [ECC](https://github.com/affaan-m/ECC/tree/main/skills/ui-demo).
+They are fetched at build time, so a rebuild picks up upstream edits. The image
+adds `disable-model-invocation: true` to `ui-demo`, which both Claude Code and Pi
+understand. All three live under `/opt/sandboxsh/image-skills` and are linked into
+`~/.claude/skills`, `~/.agents/skills`, and `~/.vibe/skills` at every boot by the
+same code that links host skills, host root first. A skill installed inside the
+sandbox wins, then a host skill of that name, then the image copy. Remove one for
+a single sandbox by deleting its symlink, or for good by dropping it from
+`guest/stages/50-agents.sh` and rebuilding.
 
 ## Host agent instructions
 
@@ -880,8 +885,9 @@ The build installs:
 - Playwright with its Chromium build, plus the Playwright MCP server
   (see below)
 - the sideshow CLI, so any agent can publish to a visual surface (see below)
-- the `unslop` and `bro` writing skills from pstack, linked into every
-  agent's skill directory (see *Skills in the image*)
+- the `unslop` and `bro` writing skills from pstack, plus ECC's user-only
+  `ui-demo` video recorder, linked into every agent's skill directory (see
+  *Skills in the image*)
 - an [inline comment check for Pi and Claude Code](#inline-comment-check)
 - a default git pre-push hook that requires `SANDBOXSH_ALLOW_PUSH=1`
 - Claude Code's default auto-compaction and full model context window (including

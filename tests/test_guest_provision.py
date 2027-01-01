@@ -53,6 +53,50 @@ def test_pi_history_is_no_longer_installed_or_registered() -> None:
     assert "@hfalconer/pi-history" not in (guest / "agent-init.sh").read_text()
 
 
+def ui_demo_installer() -> str:
+    stage = AGENTS.read_text()
+    start = stage.index("install_ui_demo_skill() {")
+    end = stage.index("\n}\n", start) + len("\n}\n")
+    return stage[start:end]
+
+
+@pytest.mark.parametrize("existing_flag", ["", "disable-model-invocation: false\n"])
+def test_ui_demo_is_an_image_skill_with_model_invocation_disabled(
+    tmp_path: Path, existing_flag: str
+) -> None:
+    upstream = tmp_path / "upstream.md"
+    upstream.write_text(
+        "---\n"
+        "name: ui-demo\n"
+        "description: Record UI demos.\n"
+        f"{existing_flag}"
+        "---\n\n"
+        "# UI demo\n"
+    )
+    destination = tmp_path / "image-skills" / "ecc" / "ui-demo" / "SKILL.md"
+    script = tmp_path / "install-ui-demo.sh"
+    script.write_text(
+        "set -euo pipefail\n"
+        + ui_demo_installer()
+        + f'\ninstall_ui_demo_skill "{upstream.as_uri()}" "{destination}"\n'
+    )
+
+    subprocess.run(["bash", str(script)], check=True, capture_output=True, text=True)
+
+    installed = destination.read_text()
+    frontmatter, body = installed[4:].split("\n---\n", 1)
+    assert "name: ui-demo" in frontmatter.splitlines()
+    assert frontmatter.splitlines().count("disable-model-invocation: true") == 1
+    assert "disable-model-invocation: false" not in frontmatter.splitlines()
+    assert body == "\n# UI demo\n"
+    stage = AGENTS.read_text()
+    assert (
+        "https://raw.githubusercontent.com/affaan-m/ECC/main/skills/ui-demo/SKILL.md"
+        in stage
+    )
+    assert "/opt/sandboxsh/image-skills/ecc/ui-demo/SKILL.md" in stage
+
+
 def test_non_root_provisioning_seeds_valid_pi_settings_without_breaking_shell_quote() -> None:
     body = non_root_provisioning_body()
 
